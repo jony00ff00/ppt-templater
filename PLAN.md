@@ -1,17 +1,35 @@
 # ppt-templater — Implementation Plan
 
-A self-hosted team tool that ingests PowerPoint files, learns reusable **templates** from them, and emits those templates as **static HTML/CSS** and **SVG** that can be filled with new content.
+Turn PowerPoint decks into reusable templates, published as **static HTML** (first) and **SVG** (second), in two components that share one GitHub repository:
 
-Requirements that shape the design:
+| | Component | What it is | Who uses it |
+|---|---|---|---|
+| **A** | **Extractor** | A Python command-line tool (`pptt`) plus Claude Code skills and hooks, kept in this repo. Team members run it from Claude Code (desktop, CLI or a cloud session) to extract, check, curate and fill templates. Output is committed to the repo through pull requests. | The team (~5 people) |
+| **B** | **Template site** | A static site on **GitHub Pages**, built by GitHub Actions from the `templates/` folder on every merge to `main`. Browse templates, preview layouts, copy HTML, download HTML/SVG/token packs. | Anyone with the link |
 
-1. **Flexible ingestion.** Decks can be uploaded one at a time, as a batch, or added to an existing template later to broaden what it covers.
-2. **Per-file retention.** Each uploaded file is either **retained** (stored and reusable as a source) or **reference-only** (used to learn structure and use cases, then its content and original file are destroyed).
-3. **Content-fit learning.** The tool learns from the *variation* across a template's slides which layout variant suits which shape of content, and uses that to place new content.
-4. **Reference-only = structure only.** Reference decks contribute layout structure. Their colours, font families and font sizes are *noted* and offered to the team as suggestions; nothing is added to the template's look without approval.
-5. **Typography and image styling are first-class.** Font sizes (and the full type hierarchy) and styling applied to images are captured and reproduced.
-6. **Small team, fully self-hosted,** including the LLM. About 5 users, 20 templates, 1–5 decks per template. No login: everyone who can reach the hosted site can use it. No data leaves the deployment.
-7. **Output priority:** static HTML first, SVG second. No React.
-8. **Input:** PowerPoint only (`.pptx`, `.potx`, legacy `.ppt`). Google Slides and Keynote are out of scope.
+The repository is the single source of truth: templates are files, versions are git tags, review is a pull request, and the activity log is git history. No server, database or self-hosted model to run.
+
+**Requirements carried over**
+
+1. **Flexible ingestion:** decks can be added one at a time, as a batch, or later to supplement an existing template.
+2. **Per-file retention:** each deck is either **retained** (kept as a source) or **reference-only** (used to learn structure and content fit, then deleted; its content is never written anywhere).
+3. **Content-fit learning:** learn from the variation across a template's slides which layout variant suits which shape of content.
+4. **Reference-only = structure only:** their colours, font families and font sizes are only *noted* as suggestions for the team to accept or dismiss.
+5. **Typography and image styling** are captured and reproduced.
+6. **Small team:** ~5 people, ~20 templates, 1–5 decks per template.
+7. **Output:** static HTML first, SVG second. No React.
+8. **Input:** PowerPoint only (`.pptx`, `.potx`, legacy `.ppt`).
+
+**What changes from the previous plan**
+
+| Before | Now |
+|---|---|
+| Web app + API + Postgres + worker | `pptt` CLI run by Claude Code; state is files in git |
+| Self-hosted LLM (vLLM) | Claude, in Claude Code, does the judgement work (labels, names, review, structuring content). See 3.4 for what it is allowed to see. |
+| Proposed/published versions in a database | Pull request = proposed version; merge = published; git tag = version |
+| Activity log table, name tags | Git history and PR comments, with git authors |
+| Team UI for browsing and preview | GitHub Pages site |
+| Retained originals in server storage | Outside this public repo (section 9.2) |
 
 ---
 
@@ -19,115 +37,173 @@ Requirements that shape the design:
 
 | Concept | Meaning |
 |---|---|
-| **Template** | A versioned design system: theme tokens + layouts and their variants + a content-fit model. The thing users export. |
-| **Source deck** | An uploaded `.pptx`/`.ppt`/`.potx` attached to a template. Has a retention mode. |
-| **Retention mode** | `retained`: original file and extracted content kept. `reference_only`: only content-free structural features kept; original and content purged after analysis. |
+| **Template** | A versioned design system: theme tokens + layouts and their variants + content-fit data. Lives in `templates/<slug>/`. |
+| **Source deck** | A `.pptx`/`.ppt`/`.potx` used to build a template. Has a retention mode. |
+| **Inbox** | The git-ignored folder where decks are dropped before extraction: `inbox/retain/` and `inbox/reference/`. |
+| **Retention mode** | `retained`: original kept in the private sources store, content usable. `reference_only`: only allow-listed, content-free features are written; the original is deleted from the inbox after extraction. |
 | **Theme tokens** | Colours, fonts, type scale, spacing, line/fill/effect styles, image styles. |
-| **Layout** | A slide archetype with a purpose, e.g. *comparison*. |
-| **Variant** | One concrete arrangement of a layout, e.g. *comparison / 2 columns*, *comparison / 3 columns*, *comparison / table*. Variation between variants is what the content-fit model learns from. |
-| **Slot** | A fillable region with a role (`title`, `body`, `image`, `chart`, `quote`, `footer`, …), styling and constraints (font size, max lines, typical length, image aspect ratio). |
-| **Content profile** | A content-free description of a piece of content: item counts, text lengths, list depth, number and aspect ratio of images, presence of numbers or charts. |
-| **Suggestion** | Something noted from a reference-only deck (a colour, font family or font size) awaiting a team decision. |
-| **Template IR** | The renderer-neutral JSON representation of all the above. Every exporter reads only this. |
+| **Layout / variant** | A slide purpose (*comparison*) and its concrete arrangements (*2 columns*, *3 columns*, *table*). |
+| **Slot** | A fillable region with a role, styling and constraints. |
+| **Content profile** | Content-free description of content: counts, lengths, list depth, images and their aspect ratios. |
+| **Suggestion** | A colour, font family or font size noted from a reference-only deck, awaiting a team decision. |
+| **Template IR** | The renderer-neutral JSON description of a template. Exporters and the site read only this. |
 
 ---
 
-## 2. Architecture (self-hosted)
-
-Sized for ~5 users and roughly 20–100 decks in total, so the deployment is deliberately small: one host, a handful of containers, no message broker or object store.
+## 2. Architecture
 
 ```
-            ┌────────────┐    ┌──────────────────┐    ┌──────────────────────┐
- upload ──► │ Web app +  │──► │ Postgres         │◄──►│ Worker               │
- (1..n)     │ API        │    │ IR, versions,    │    │ parse → extract →    │
-            └─────┬──────┘    │ features, jobs,  │    │ cluster → learn →    │
-                  │           │ activity log     │    │ merge → purge        │
-                  ▼           └──────────────────┘    └──┬───────────┬───────┘
-          ┌────────────────┐                             │           │
-          │ Disk volume    │◄── originals (retained) ────┘           ▼
-          │ retained/      │                          ┌───────────────────────┐
-          │ assets/        │                          │ Local LLM (vLLM, GPU),│
-          │ exports/       │                          │ no egress             │
-          └────────────────┘                          └───────────────────────┘
-          quarantine/ = tmpfs (RAM), never on disk
+ Team member: Claude Code (desktop / CLI / cloud session) with this repo checked out
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │  inbox/retain/        inbox/reference/          (git-ignored)              │
+ │        │                    │  Claude is blocked from reading these (3.4)  │
+ │        └────────┬───────────┘                                              │
+ │                 ▼                                                          │
+ │        pptt extract  ── deterministic Python: parse, tokens, geometry,     │
+ │                 │        clustering, profiles; allow-list for reference    │
+ │                 ▼                                                          │
+ │        templates/<slug>/…   ◄── Claude: purpose labels, names, curation,   │
+ │                 │                suggestion walkthrough, visual review     │
+ │                 ▼                                                          │
+ │        pptt check  ── schema, privacy guards, render HTML/SVG, visual diff │
+ │                 ▼                                                          │
+ │        branch → commit → pull request                                      │
+ └─────────────────┬─────────────────────────────────────────────────────────┘
+                   ▼
+ GitHub repo ── PR: validate.yml (schema, privacy, tests, render snapshots)
+                   │ merge to main
+                   ▼
+              pages.yml: pptt site build ──► GitHub Pages (public site)
+
+ Retained originals ──► private sources store (separate private repo or shared drive), never this repo
 ```
 
-**Stack**
-- **Backend:** Python 3.12, FastAPI. `python-pptx` + `lxml` for OOXML.
-- **Jobs:** a Postgres-backed job queue (e.g. `procrastinate`, or a `jobs` table polled with `SELECT … FOR UPDATE SKIP LOCKED`). One or two worker processes are plenty at this scale; no Redis.
-- **Storage:** Postgres (JSONB for IR) plus a mounted disk volume for retained files, assets and exports. Reference-only files live only on a **tmpfs** mount, so they never touch persistent disk.
-- **LLM:** a capable open-weight instruction model served by **vLLM** on the host's GPU, behind an internal OpenAI-compatible endpoint. No need to compromise on model size; the model is configuration and can be swapped. Used for: labelling slide purpose, turning raw text into structured content, and naming layouts. Never used as the source of geometry or style.
-- **Legacy `.ppt` and reference rendering:** headless LibreOffice in a sandboxed container (no network).
-- **Frontend:** server-rendered UI (FastAPI + Jinja + htmx). Previews use the same HTML exporter.
-- **Exporters:** a Python package (`pptt.render`) so exports run in the worker and the CLI with no Node dependency. Text measurement uses real font metrics (`fontTools` + `uharfbuzz`).
-- **Deployment:** a single `docker compose` file (app, worker, Postgres, LibreOffice, vLLM). Workers and the LLM container have no outbound network. Nightly backup of Postgres and the data volume.
+**Division of labour**
+
+| `pptt` (deterministic Python) | Claude (in Claude Code) |
+|---|---|
+| Parsing, inheritance resolution, typography and image-style capture | Labelling slide purpose where rules can't decide |
+| Geometry, clustering into layouts and variants | Naming layouts and variants; explaining clusters to the user |
+| Allow-list serialisation, purge, guards | Asking the user retain vs reference per deck |
+| Content profiles, envelopes, ranking model, fit scoring | Walking the team through suggestions and conflicts |
+| HTML/SVG/token export, site build | Reviewing rendered screenshots against the original (retained decks only) and flagging differences |
+| Visual diff metrics | Turning unstructured text into structured content for filling |
+| | Writing commit messages, PR descriptions and changelog entries |
+
+Claude never invents geometry or styling; every number in a template comes from `pptt`.
 
 ---
 
-## 3. Team access
+## 3. Component A: the extractor in Claude Code
 
-- **No login.** The site is reachable by the whole team where it's hosted, and everyone can do everything (upload, curate, approve, export, delete).
-- **It must stay on the internal network** (or behind the team's VPN). Because there is no login, the compose file binds to an internal interface only and the README warns against exposing it publicly. If that ever changes, a reverse proxy with basic auth can be added in front without code changes.
-- **Name tag for attribution:** on first visit the UI asks for a display name and keeps it in a cookie. It is used only to attribute actions in the activity log ("Sam approved v3"). It is not an access control.
-- **Review flow:** supplement uploads and suggestions produce a *proposed version*; anyone can approve or reject it, with a comment. This keeps a deliberate step before a template's look changes, which matters for suggestions.
-- **Activity log:** uploads, retention changes, purges, suggestion decisions, publishes, exports, with the name tag and time.
-- **Settings page:** default retention mode for new uploads (e.g. reference-only by default) and maximum retention period for retained files.
-- **Destructive actions** (delete template, delete retained source) ask for confirmation and are logged.
+### 3.1 What lives in the repo
+
+- `tool/` — the `pptt` Python package (installable with `pip install -e tool/` or `uv`).
+- `.claude/skills/` — one skill per workflow (3.2). Each tells Claude which `pptt` commands to run, what to ask the user, and what it may and may not read.
+- `.claude/settings.json` — permission rules (deny reads of `inbox/reference/**` and the sources store) and hook registration.
+- `.claude/hooks/guard_reference.py` — a `PreToolUse` hook that blocks any Read/Grep/Glob/Bash call touching `inbox/reference/` or the sources store, except the exact `pptt extract` / `pptt purge` invocations.
+- `pptt.toml` — repo config: default retention mode, sources store location, whether Claude may see retained-deck text (3.4), canvas defaults.
+- `.githooks/pre-commit` — installed by `pptt init`; refuses commits containing Office files, anything under `inbox/`, or reference features that fail the allow-list schema.
+
+### 3.2 Workflows (Claude Code skills)
+
+| Skill | What happens |
+|---|---|
+| `/template-new <name>` | Lists decks in the inbox; asks retain vs reference for each (default from `pptt.toml`); runs `pptt extract`; summarises the clusters found; proposes purpose labels and names for the user to confirm; runs `pptt check`; shows screenshots of rendered layouts next to the original slides (retained decks only); creates a branch, commits and opens a PR. |
+| `/template-add <slug>` | Same, but merges into an existing template. The PR description lists new layouts and variants, variants that gained evidence, envelope and model changes, and new suggestions. |
+| `/template-suggestions <slug>` | Goes through pending colour, font and font-size suggestions one by one; records each decision in `suggestions.json`; re-renders affected layouts; commits to the open PR. |
+| `/template-curate <slug>` | Rename, merge/split clusters, edit slot roles, constraints and type sizes, hide variants; `pptt` applies the edit, Claude explains the effect and re-checks. |
+| `/template-check [slug]` | Runs all checks (section 14) and reports in plain language. |
+| `/template-fill <slug>` | Takes content (pasted text, a document, a JSON outline); Claude structures it; `pptt fit` picks variants and renders filled slides to `out/` (git-ignored) as HTML and SVG. If the user overrides a choice, the override (profile only) is recorded as a training example. |
+| `/template-retention <source>` | Changes a retained source to reference-only: purges the original and its content features. (The reverse needs the deck to be added again.) |
+
+Every skill also works as plain CLI (`pptt extract`, `pptt check`, …) for anyone not using Claude Code; Claude adds the judgement steps and the PR plumbing.
+
+### 3.3 Where it runs
+
+- **Claude Code on a team member's computer:** decks are copied into `inbox/`. Requires Python 3.12, LibreOffice (for `.ppt` conversion and reference renders) and Chromium (Playwright) for screenshots; `pptt doctor` checks these.
+- **Claude Code cloud sessions:** decks are uploaded into the session and moved into the inbox. A cloud environment setup script installs LibreOffice and the Python dependencies (Chromium and Playwright are already present). Containers are discarded after the session, which suits reference-only decks; everything worth keeping is committed and pushed.
+
+### 3.4 Claude as the model, and what it may see
+
+Claude replaces the self-hosted LLM. That means anything Claude reads is sent to Anthropic's API, so the tool controls what reaches it:
+
+| Material | Claude sees |
+|---|---|
+| Reference-only decks | **Only** the content-free summary `pptt` prints: slot roles, normalised boxes, counts, length buckets, image aspect ratios, style references. Never the file, text, images, renders or metadata. Enforced by the hook and permission rules (3.1), and by `pptt` printing only allow-listed fields. |
+| Retained decks | Structure summaries always. Slide text, rendered slide images and notes **only if** `pptt.toml` sets `claude_reads_retained_content = true` (default **false**). With it off, visual review uses wireframes and template renders only. |
+| Templates in `templates/` | Everything (it is already public on the site). |
+| Content passed to `/template-fill` | What the user gives it. |
+
+The hook is a strong guard but pattern-based on Bash commands, so the allow-list in `pptt` is the primary protection: even if Claude ran `pptt` with unexpected flags, nothing content-bearing is printed for reference decks.
+
+### 3.5 Team workflow through git
+
+- **One branch per change** (`template/<slug>/<short-desc>`); the PR is the proposed version.
+- **Review:** another team member reviews the PR. The PR description (written by Claude from `pptt diff`) shows what changed, with rendered previews attached as a CI artifact.
+- **Publish:** merging to `main` publishes. CI tags the merge `<slug>/v<n>` and appends to `templates/<slug>/CHANGELOG.md`.
+- **Who did what:** git authors and PR history replace the activity log.
+- **Concurrent edits:** two PRs touching the same template conflict in JSON. `pptt` writes files deterministically (sorted keys, stable IDs, one file per variant), and `/template-add` rebases by re-running the merge from the sources rather than hand-merging JSON.
+- **Branch protection on `main`:** require one review and passing checks.
 
 ---
 
-## 4. Ingestion
+## 4. Component B: the GitHub Pages site
 
-### 4.1 Upload modes
+### 4.1 Build and deploy
+- `pages.yml` runs on push to `main`: install `pptt`, run `pptt site build` into `_site/`, upload with `actions/upload-pages-artifact`, deploy with `actions/deploy-pages`.
+- The build reads **only** `templates/` and `site/` (page templates and styles). It never sees the inbox or the sources store.
+- Pure static output: HTML, CSS, SVG, a little vanilla JS for filtering and copy buttons. The generator is part of `pptt` (Jinja), so there is no Node toolchain.
 
-| Mode | API | Behaviour |
-|---|---|---|
-| Single | `POST /templates` with 1 file | Creates a template from one deck. |
-| Batch | `POST /templates` with n files | One template; decks analysed in parallel, merged in one step. |
-| Supplement | `POST /templates/{id}/sources` | Adds decks to an existing template and produces a **proposed new version**. |
+### 4.2 Pages
+| Page | Contents |
+|---|---|
+| **Home** | Gallery of templates with a cover preview; filter by purpose (comparison, timeline, KPI…). |
+| **Template** | Colour tokens with swatches, type scale with live samples, image styles, all layouts and variants as previews, changelog, download links. |
+| **Variant** | Live HTML preview (empty, and filled with sample content) at several widths; the SVG version side by side; slot specification (roles, font sizes, constraints); its content envelope ("fits 2 items, 10–80 words each, up to 2 images"); copy-HTML button; download HTML and SVG. |
+| **Downloads** | Per template version: zip of `html/`, `svg/`, `tokens.json`, `tokens.css`, fonts where licence allows. |
+| **Versions** | Each published version stays available at `/t/<slug>/v<n>/`; `/t/<slug>/` points to the latest, so links can pin a version. |
+| **Playground** (later) | Paste a JSON outline; a small JavaScript port of the envelope matching and fit scoring (using canvas text measurement) picks a variant and renders it in the browser. |
 
-Each file carries its own options:
+### 4.3 Public by default
+The repository is public, and GitHub Pages sites are public (private Pages needs GitHub Enterprise Cloud). So:
+- The site shows template structure, tokens, approved assets and **sample content only**. No slide text, images or thumbnails from any deck are published.
+- Logos and other images in masters become template assets only when the team explicitly approves them (they will then be public).
+- Fonts: only fonts licensed for web hosting (e.g. Google Fonts) are bundled; others fall back to metric-compatible open fonts on the site (Calibri → Carlito, Cambria → Caladea, Arial → Liberation Sans) and the download notes which font to install.
+- If the templates themselves must not be public, the options are a private repo on Enterprise Cloud with private Pages, or keeping the repo private and using the downloads only (no Pages). See open questions.
 
-```json
-{
-  "files": [
-    { "name": "q3-board.pptx",  "retention": "retained" },
-    { "name": "client-x.pptx",  "retention": "reference_only" }
-  ],
-  "merge_strategy": "propose"
-}
-```
+---
 
-### 4.2 Upload UX
-- Drag-and-drop for many files; each row has a **Retain / Reference only** toggle (default from settings), progress and a preview.
-- Reference-only rows show: *"Content will be deleted after analysis. Only layout structure is kept. Colours, fonts and font sizes will be shown to you as suggestions."*
-- Retained decks show slide thumbnails; reference-only decks show **wireframes** (boxes only).
-- Supplement uploads open a review screen: new layouts and variants, variants that gained evidence, changes to the content-fit model, and suggestions.
+## 5. Ingestion and analysis pipeline
 
-### 4.3 Validation and safety
+### 5.1 Adding decks
+| Mode | How |
+|---|---|
+| Single | One deck in the inbox, `/template-new`. |
+| Batch | Several decks in the inbox, `/template-new`; analysed in parallel, merged in one step. |
+| Supplement | Decks in the inbox, `/template-add <slug>`; creates a PR for the next version. |
+
+Decks placed in `inbox/retain/` or `inbox/reference/` take that mode; decks placed directly in `inbox/` are asked about one by one, with the default from `pptt.toml`.
+
+### 5.2 Validation and safety
 - Check magic bytes and zip structure; strip macros; cap size, slide count and decompressed size.
-- Parsing runs sandboxed with no network.
-- Duplicate detection by SHA-256 for retained files, salted HMAC for reference-only files.
+- LibreOffice runs with no network access where the platform allows (always in CI and cloud sessions).
+- Duplicate detection: SHA-256 for retained decks; salted HMAC for reference-only decks, stored in `sources.json` so a re-added deck is recognised without a reversible fingerprint.
 
----
-
-## 5. Analysis pipeline
-
-Runs per deck, then once per template for the merge.
-
-1. **Normalise.** `.ppt` → `.pptx`; resolve relationships; read slide size.
-2. **Resolve inheritance.** Compute effective properties for each shape and each text run through slide → layout → master → theme, including `clrMap` remapping, placeholder inheritance and the master's text-style levels (`titleStyle`, `bodyStyle`, `otherStyle`, `lvl1pPr`…`lvl9pPr`).
-3. **Extract typography** (section 6).
-4. **Extract image styling** (section 7).
-5. **Extract other tokens.** Theme colour scheme, fonts, format scheme; observed colours clustered in Lab space; spacings snapped onto a scale.
-6. **Extract geometry.** EMU → normalised units (0–1 of slide) and base px. Keep rotation, flips, z-order, groups (flattened with transforms), connectors.
-7. **Fingerprint and cluster.** Each slide gets a structural signature (slot roles + normalised boxes). Clustering is two-level: **layouts** (same purpose and role set) and **variants** within a layout (different counts or arrangements of the same roles).
-8. **Label purpose.** Rules first (placeholder types, counts, geometry), then the local LLM for the rest, given a **content-free description** for every deck. For retained decks the text can be added to improve labels.
-9. **Build content profiles and slot statistics** (section 8).
-10. **Merge into the template** (section 10).
+### 5.3 Pipeline (`pptt extract`)
+1. **Normalise.** `.ppt` → `.pptx` via LibreOffice; resolve relationships; read slide size.
+2. **Resolve inheritance** through slide → layout → master → theme, including `clrMap`, placeholder inheritance and the master's text-style levels.
+3. **Typography** (section 6).
+4. **Image styling** (section 7).
+5. **Other tokens:** colour scheme, fonts, format scheme; observed colours clustered in Lab space; spacings snapped to a scale.
+6. **Geometry:** EMU → normalised units and base px; rotation, flips, z-order, groups, connectors.
+7. **Cluster** into layouts (purpose + role set) and variants (counts/arrangements).
+8. **Label purpose:** rules first; ambiguous clusters are listed for Claude to label from the content-free summary (and, for retained decks, text only if allowed by 3.4). The user confirms.
+9. **Content profiles and slot statistics** (section 8).
+10. **Merge** into the template (section 10).
 11. **Purge** reference-only decks (section 9).
 
-Out of scope for v1 fidelity (rasterised fallback for retained decks, an opaque placeholder slot otherwise): SmartArt internals, OLE objects, 3D, animations (metadata only), video/audio.
+Out of scope for v1 fidelity: SmartArt internals, OLE objects, 3D, animations (metadata only), video/audio. These become opaque placeholder slots.
 
 ---
 
@@ -182,82 +258,90 @@ For reference-only decks, recolour/duotone colours are stored as token reference
 
 ---
 
+
 ## 8. Content-fit learning ("use cases")
 
 The goal: given new content, pick the layout variant that fits it best, based on how the template's own slides vary.
 
-**Training data.** Every slide in every source deck is one example: *(content profile → variant used, plus how well it fit)*. Profiles come from:
-- Retained decks: the actual text and images.
-- Reference-only decks: the **profile only**, computed in memory before purge (counts, length buckets, image aspect ratios, list depth). No text is kept.
+**Training data.** Every slide in every source deck is one example: *(content profile → variant used, plus how well it fit)*. Profiles are computed by `pptt` from the deck while it is open:
+- Retained decks: from the actual text and images.
+- Reference-only decks: the **profile only** (counts, length buckets, image aspect ratios, list depth), written through the allow-list. No text is kept.
+
+Profiles are stored in `templates/<slug>/fit/examples.json`, so the training data is in the repo and the models can be rebuilt by anyone.
 
 **What is learned per template:**
 1. **Variant envelopes:** for each variant, the observed range of each profile feature (e.g. *comparison / 3 columns*: 3 items, 15–60 words each, optional icon). Built from slot statistics plus typography (font size bounds how much text fits).
-2. **A ranking model:** a small, explainable model (gradient-boosted trees or logistic regression) on profile features → variant. Cheap to retrain on every new version, runs on CPU. See *Learning with small templates* below.
-3. **Fit scoring at render time:** after ranking, each candidate variant is actually laid out with measured fonts; overflow, excess shrink (below the variant's minimum font size) or empty slots reduce the score. The best real fit wins.
+2. **A ranking model:** a small, explainable model (gradient-boosted trees or logistic regression) on profile features → variant. Retrained by `pptt fit train` whenever a template changes; runs on a laptop CPU in seconds. Stored as JSON so it can be diffed and loaded by the site's playground later.
+3. **Fit scoring at render time:** each candidate variant is actually laid out with measured fonts; overflow, excess shrink (below the variant's minimum font size) or empty slots reduce the score. The best real fit wins.
 
 **Learning with small templates.** With 1–5 decks per template, a template may have only 10–150 slides, and some variants only one or two examples. So:
 - **Envelopes plus fit scoring are the primary mechanism** and work from a single example (an envelope starts as the example's own profile with a tolerance, then widens as evidence arrives).
-- The per-template ranking model is only trained once a template has enough examples (threshold set by evaluation, e.g. ≥ 30 slides and ≥ 3 per variant).
-- A **shared ranking model across all templates** learns general preferences from *relative* features ("items ÷ variant capacity", "words ÷ slot capacity at the slot's font size", "images ÷ image slots"). These features mean the same thing in every template, so the ~20 templates together give enough data. Per-template models, where they exist, are blended with it.
+- The per-template ranking model is only trained once a template has enough examples (e.g. ≥ 30 slides and ≥ 3 per variant).
+- A **shared ranking model across all templates** (`fit/shared/`) learns general preferences from *relative* features ("items ÷ variant capacity", "words ÷ slot capacity at the slot's font size", "images ÷ image slots"). These mean the same thing in every template, so the ~20 templates together give enough data. Per-template models, where they exist, are blended with it.
 
-**Where the LLM helps:**
-- Turning unstructured input (a paragraph, a document section) into structured content (`title`, `points[]`, `figures[]`) whose profile the model can rank.
-- Suggesting a purpose label when rules can't decide.
-- It does not choose variants on its own; the ranking model and fit score do, so the choice is reproducible and explainable ("chose *3 columns*: 3 items, each 20–40 words, matches 11 examples").
+**Where Claude helps:**
+- Turning unstructured input (a paragraph, a document section) into structured content (`title`, `points[]`, `figures[]`) whose profile can be ranked.
+- Explaining the choice and offering alternatives ("chose *3 columns*: 3 items, each 20–40 words, matches 11 examples; *table* also fits").
+- It does not choose variants itself; the ranking model and fit score do, so choices are reproducible.
 
-**Feedback loop:** when a team member overrides the chosen variant in the preview, that override is stored as an extra example for the next retrain.
-
-More decks → wider, better-calibrated envelopes and more variants, which is the point of supplementing a template.
+**Feedback loop:** when a user overrides a choice in `/template-fill`, the override (profile and chosen variant, no text) is added to `fit/overrides.json` in a small PR, and used in the next retrain.
 
 ---
 
-## 9. Retention model
+## 9. Retention and privacy
 
 ### 9.1 What is kept vs destroyed
 
 | Data | `retained` | `reference_only` |
 |---|---|---|
-| Original file | Kept | **Deleted** after analysis |
-| Slide text, notes, comments, alt text | Kept | **Never persisted** |
-| Image and media pixels | Kept (dedup'd assets) | **Deleted** |
-| Image styling (crop, mask, border, shadow, effects) | Kept | Kept |
-| Chart data | Kept | **Deleted**; chart type and series count kept |
-| Layout geometry, slot roles, variants | Kept | Kept |
-| Relative type hierarchy, spacing | Kept | Kept |
-| Font sizes | Become tokens | **Noted as suggestions** |
-| Content profiles and slot statistics | Kept | Kept (bucketed, no text) |
-| Theme colours | Become tokens | **Noted as suggestions** |
-| Font families | Become tokens | **Noted as suggestions** |
-| Logos/images in masters | Kept as template assets | **Deleted** |
-| Thumbnails | Rendered | Wireframes only |
-| Author, company, file properties | Kept | **Deleted** |
+| Original file | Kept in the **private sources store** | **Deleted** from the inbox after extraction |
+| Slide text, notes, comments, alt text | Kept in the sources store only; never in this repo | **Never written anywhere** |
+| Image and media pixels | Sources store; in this repo only as approved template assets | **Deleted** |
+| Image styling | Repo (tokens) | Repo (tokens) |
+| Chart data | Sources store | **Deleted**; chart type and series count kept |
+| Layout geometry, slot roles, variants | Repo | Repo |
+| Relative type hierarchy, spacing | Repo | Repo |
+| Font sizes | Repo (tokens) | Repo, **as suggestions** |
+| Colours | Repo (tokens) | Repo, **as suggestions** |
+| Font families | Repo (tokens) | Repo, **as suggestions** |
+| Content profiles | Repo (`fit/examples.json`) | Repo, bucketed |
+| Logos/images in masters | Template asset only once approved (then public) | **Deleted** |
+| Author, company, file properties | Sources store | **Deleted** |
 
-### 9.2 Enforcement
-- Reference-only files are written only to `quarantine/` on **tmpfs** (RAM), never to persistent disk. A sweep job deletes anything older than 1 hour there as a backstop, and a restart clears it entirely.
-- Workers process them there; the feature output goes through an **allow-list serializer** — only whitelisted, content-free fields can be written. A test fails if a field outside the list appears.
-- The local LLM receives only content-free descriptions for these decks, and the LLM server runs with request logging disabled.
-- After the merge commits: delete the quarantined object and temp files, write a **purge record** (source id, timestamp, HMAC, list of fields kept). Visible per source in the UI and in the activity log.
-- On repeated failure: purge anyway, mark `failed_purged`.
-- `retained → reference_only` is allowed (runs the purge on the stored file and strips content features). The reverse needs a new upload.
+### 9.2 The private sources store
+This repository is public, so retained originals and their content must not be committed here. `pptt.toml` points to a sources store, one of:
+- **A separate private GitHub repo** (recommended), e.g. `ppt-templater-sources`, with Git LFS for the decks. `pptt` reads and writes it through a local checkout. Team access is managed as for any private repo.
+- **A shared drive path** (network folder, synced cloud drive).
 
-### 9.3 Colour and font suggestions
-- Colours, font families and font sizes observed in reference-only decks are compared with the template's tokens.
-  - Matches an existing token → recorded as extra evidence, no action needed.
-  - New → a **suggestion** with: swatch, font sample or size comparison, where it was used (role: background, accent, title text, body level 1…), how often, and which reference deck it came from.
-- The team sees suggestions in the version review and chooses: **add as token**, **add to an alternate palette** (colours) or **alternate type scale** (sizes), **map to existing token** (so layouts that used it point to that token), or **dismiss**. A size suggestion can also **update the existing step**, e.g. widen title from 40–44 pt to 40–54 pt.
-- Until approved, structure learned from reference decks renders with the template's existing tokens (using the closest token by role).
-- Decisions are recorded in the activity log, and dismissed suggestions are remembered so the same colour isn't raised again.
+`pptt check` re-renders originals from the store for visual diffs; CI in this public repo never accesses it.
+
+### 9.3 Suggestions (colours, font families, font sizes)
+- Values observed in reference-only decks are compared with the template's tokens.
+  - Matches an existing token (or the range of a type-scale step) → recorded as extra evidence.
+  - New → a **suggestion** in `templates/<slug>/suggestions.json`: value, where it was used (role: background, accent, title text, body level 1…), how often, which reference deck (`reference deck #n`).
+- `/template-suggestions` walks through them; the options are **add as token**, **add to an alternate palette / type scale**, **map to existing token**, **update the existing step** (sizes: e.g. widen title from 40–44 pt to 40–54 pt), or **dismiss**.
+- Decisions are part of the PR, so a reviewer approves them by merging. Dismissed suggestions are remembered and not raised again.
+- Until accepted, layouts learned from reference decks render with the template's existing tokens (closest by role).
+
+### 9.4 Enforcement
+- `inbox/` is git-ignored; the pre-commit hook and CI refuse Office files and anything under `inbox/` in any commit.
+- Reference features pass through an **allow-list serializer** in `pptt`; the files they land in are validated against JSON Schemas with `additionalProperties: false`, locally and in CI.
+- `pptt` reads reference decks into memory, never writes extracted content to disk, and deletes the inbox file after a successful merge. It then writes a **purge record** to `templates/<slug>/sources.json` (source id, date, HMAC, list of fields kept).
+- On failure, the deck is deleted anyway and marked `failed_purged`.
+- Claude Code hook and permission rules keep Claude from reading reference decks (3.4).
+- Limits, stated honestly: on a personal computer, a deleted file may be recoverable from disk or backups (Time Machine, OneDrive sync) until overwritten. For the strongest guarantee, process reference-only decks in a Claude Code cloud session, whose container is discarded, or keep `inbox/` outside synced folders. And once anything is pushed to a public repo it should be treated as published, which is why the commit-time guards matter.
+- Changing a source from retained to reference-only (`/template-retention`) deletes it from the sources store and strips its content-bearing features; history in the *private* sources repo needs a history rewrite to fully remove it, which `pptt` documents but does not do automatically.
 
 ---
 
 ## 10. Template building and supplementing
 
 - **Layout/variant merge:** new clusters are matched to existing layouts by role set and purpose, then to variants by geometry similarity. Close matches add evidence; others are proposed as new variants or layouts.
-- **Token merge (retained decks):** close matches absorbed; real differences raised as conflicts.
-- **Model retrain:** the content-fit model is retrained for the proposed version; the review screen shows what changed ("*comparison / 4 columns* added; *timeline* now accepts 3–8 steps, was 4–6").
-- **Provenance:** every variant records contributing sources.
-- **Versioning:** immutable versions; exports pin a version; removing a source creates a new version.
-- **Manual curation:** rename, merge/split clusters, edit slot roles, constraints and type sizes, exclude slides, hide variants from export.
+- **Token merge (retained decks):** close matches absorbed; real differences raised as conflicts for the user in Claude Code, and listed in the PR.
+- **Model retrain:** `pptt fit train` runs as part of the merge; `pptt diff` summarises the effect ("*comparison / 4 columns* added; *timeline* now accepts 3–8 steps, was 4–6").
+- **Provenance:** every variant records contributing sources by id (`reference deck #n` for reference-only).
+- **Versioning:** each merge to `main` that changes a template is a new version, tagged `<slug>/v<n>`. The site keeps every version's pages and downloads.
+- **Removing a source:** a PR that re-runs the merge without it, producing the next version.
 
 ---
 
@@ -308,91 +392,110 @@ More decks → wider, better-calibrated envelopes and more variants, which is th
       ]
     }]
   }],
-  "fitModel": { "perTemplate": null, "shared": "models/shared/2026-12-14.bin",
+  "fitModel": { "perTemplate": null, "shared": "fit/shared/model.json",
                "features": ["itemsPerCapacity", "wordsPerSlotCapacity", "imagesPerImageSlot", "maxDepth"] }
 }
 ```
 
-Boxes are `[x, y, w, h]` as fractions of the canvas. Values can refer to tokens (`token:…`). JSON Schema in `schema/template-ir.schema.json`.
+Shown here as one document; in the repo it is split across files (section 13) so git diffs stay readable. Boxes are `[x, y, w, h]` as fractions of the canvas. Values can refer to tokens (`token:…`). JSON Schema in `schema/template-ir.schema.json`.
 
 ---
+
 
 ## 12. Exporters
 
-All exporters take `(IR, layout/variant?, content?)`. With no content they produce the empty template; with content they produce filled slides (variant picked by the content-fit model unless pinned).
+Exporters live in `pptt.render` and are used by `/template-fill`, `pptt check` and the site build, so previews, checks and downloads are identical. All take `(IR, variant?, content?)`; with no content they produce the empty template.
 
 ### 12.1 Static HTML (first)
-- Output: a self-contained folder or zip — `index.html` (gallery of layouts), one HTML file per layout variant and per filled slide, `tokens.css`, `slides.css`, `fonts/`, `assets/`.
-- No JavaScript required to display. An optional tiny script adds keyboard navigation for decks.
+- Output per template: `index.html` (gallery), one HTML file per variant (and per filled slide), `tokens.css`, `slides.css`, `fonts/`, `assets/`.
+- No JavaScript needed to display; an optional tiny script adds keyboard navigation for filled decks.
 - Tokens as CSS custom properties (`--color-primary`, `--type-title-size`, …).
-- Slide as a fixed-aspect container (`aspect-ratio: 16/9; container-type: inline-size`); elements absolutely positioned in `%`, sizes in `cqw` so the whole slide scales cleanly. Regular grids detected in analysis may use CSS grid instead.
-- Image styles as reusable classes (`.img-rounded-shadow`), using CSS where it's exact and an inline SVG filter reference for duotone/recolour.
-- Print stylesheet: one slide per page, for PDF export from a browser.
-- Slots marked with `data-slot` / `data-role` so the HTML can be filled by other tools or a CMS.
+- Slide as a fixed-aspect container (`aspect-ratio: 16/9; container-type: inline-size`); elements absolutely positioned in `%`, sizes in `cqw` so the slide scales cleanly. Detected regular grids may use CSS grid.
+- Image styles as reusable classes (`.img-rounded-shadow`), with an inline SVG filter reference for duotone/recolour.
+- Print stylesheet: one slide per page, for PDF from a browser.
+- Slots marked with `data-slot` / `data-role` so other tools can fill them.
+- Text fitting with real font metrics (`fontTools` + `uharfbuzz`), so autofit matches the template's minimum sizes.
 
 ### 12.2 SVG (second)
-- One `.svg` per layout variant and per filled slide; `viewBox` in base px.
-- Slots as `<g data-slot="…">`; text laid out by our wrapper as `<text>`/`<tspan>`.
-- Image styles as `<clipPath>`, `<mask>`, `<filter>` definitions shared in `<defs>`.
-- Font options: reference web fonts, embed subsetted `@font-face`, or convert text to paths for a fully portable file.
-- Shares the layout and text-fitting engine with the HTML exporter, so both outputs match.
+- One `.svg` per variant and per filled slide; `viewBox` in base px.
+- Slots as `<g data-slot="…">`; text laid out by the same wrapper as `<text>`/`<tspan>`.
+- Image styles as shared `<clipPath>`, `<mask>`, `<filter>` definitions in `<defs>`.
+- Font options: reference web fonts, embed subsetted fonts (licence permitting), or convert text to paths.
 
 ### 12.3 Design tokens
-- `tokens.json` (W3C Design Tokens format) and `tokens.css`, so the brand can be reused elsewhere.
+- `tokens.json` (W3C Design Tokens format) and `tokens.css`.
 
 ### 12.4 Fonts
-- Retained decks: map to fonts uploaded to the shared font library (teams upload their licensed brand fonts once).
-- Otherwise metric-compatible fallbacks (Calibri → Carlito, Cambria → Caladea, Arial → Liberation Sans) with a warning in the export report.
+- Brand fonts are kept in the private sources store (not this public repo) and used for local checks and `/template-fill` output.
+- The site and downloads bundle only fonts licensed for web distribution; otherwise metric-compatible fallbacks, with a note in the download.
 
 ---
 
-## 13. Data model (Postgres)
+## 13. Repository layout and file formats
 
 ```
-settings(key, value JSONB)
-templates(id, name, created_by_name, created_at)
-template_versions(id, template_id, version, status[proposed|published|rejected],
-                  ir JSONB, fit_model_uri, parent_version_id, created_by_name, approved_by_name, created_at)
-sources(id, template_id, filename, retention, status, file_hash, storage_path NULL,
-        slide_count, added_in_version, uploaded_by_name, purged_at NULL)
-source_features(id, source_id, payload JSONB)          -- allow-listed for reference_only
-slides(id, source_id, index, variant_id, signature JSONB, profile JSONB, text JSONB NULL)
-fit_examples(id, template_id, profile JSONB, variant_id, origin[source|override], created_by_name)
-suggestions(id, template_id, kind[color|fontFamily|fontSize], value JSONB, roles, count,
-            source_id, status, decided_by_name, decided_at)
-fonts(id, family, files JSONB)
-purge_log(id, source_id, purged_at, fields_kept JSONB)
-activity_log(id, actor_name, action, target, at, details JSONB)
-jobs(id, kind, status, progress, error, created_at)
+ppt-templater/                       (public)
+├─ PLAN.md
+├─ pptt.toml                         config: default retention, sources store path, claude_reads_retained_content
+├─ .claude/
+│  ├─ settings.json                  deny rules, hook registration
+│  ├─ hooks/guard_reference.py       blocks Claude reading reference decks / sources store
+│  └─ skills/
+│     ├─ template-new/SKILL.md
+│     ├─ template-add/SKILL.md
+│     ├─ template-suggestions/SKILL.md
+│     ├─ template-curate/SKILL.md
+│     ├─ template-check/SKILL.md
+│     ├─ template-fill/SKILL.md
+│     └─ template-retention/SKILL.md
+├─ .githooks/pre-commit              installed by `pptt init`
+├─ .github/workflows/
+│  ├─ validate.yml                   PR checks
+│  └─ pages.yml                      build + deploy site on main
+├─ tool/                             the pptt package
+│  ├─ pptt/ingest/                   validation, conversion
+│  ├─ pptt/analysis/                 inheritance, typography, image styles, geometry, clustering
+│  ├─ pptt/retention/                allow-list serializer, purge, suggestions
+│  ├─ pptt/fit/                      profiles, envelopes, ranking, fit scoring
+│  ├─ pptt/templates/                merge, diff, versioning
+│  ├─ pptt/render/                   html, svg, tokens; layout + text fitting
+│  ├─ pptt/site/                     static site generator
+│  └─ tests/
+├─ schema/                           JSON Schemas: template IR, sources, suggestions, fit examples
+├─ site/                             site page templates, CSS, small JS
+├─ templates/
+│  └─ <slug>/
+│     ├─ template.json               meta + tokens
+│     ├─ layouts/<layout>/<variant>.json
+│     ├─ assets/                     approved images/logos (public)
+│     ├─ suggestions.json
+│     ├─ sources.json                provenance, retention, purge records (no content)
+│     ├─ fit/examples.json, overrides.json, model.json
+│     ├─ previews/                   PNG snapshots of empty variants (for regression)
+│     └─ CHANGELOG.md
+├─ fit/shared/model.json             shared ranking model
+├─ tests/corpus/                     synthetic decks generated by script (safe to publish)
+├─ inbox/                            git-ignored
+└─ out/                              git-ignored (filled slides)
 ```
+
+All JSON is written with sorted keys and stable IDs so diffs in PRs are small and readable.
 
 ---
 
-## 14. API surface (v1)
+## 14. Checks (`pptt check` and CI)
 
-```
-POST   /templates                              create from 1..n files (per-file retention)
-GET    /templates/{id}
-POST   /templates/{id}/sources                 supplement → proposed version
-GET    /templates/{id}/sources
-PATCH  /sources/{id}                           retention change (retained → reference_only)
-DELETE /sources/{id}                           → new version
-GET    /templates/{id}/versions/{v}            IR
-POST   /templates/{id}/versions/{v}/approve    publish a proposed version
-POST   /templates/{id}/versions/{v}/reject
-GET    /templates/{id}/suggestions
-POST   /suggestions/{id}/decision              { action: add|alternate|map, token? } | dismiss
-PATCH  /templates/{id}/versions/{v}/layouts/{layoutId}   curation
-POST   /templates/{id}/versions/{v}/fit        { content } → ranked variants with reasons
-POST   /templates/{id}/versions/{v}/export     { target: html|svg|tokens, variants?, content? } → zip
-POST   /templates/{id}/versions/{v}/render     { variant?, content } → single HTML/SVG preview
-POST   /fit-feedback                           { renderId, chosenVariant }
-GET    /jobs/{id}
-GET    /activity
-GET/PUT /settings
-```
-
-CLI wraps the same calls: `pptt create a.pptx b.pptx --reference-only b.pptx`, `pptt add <template> c.pptx`, `pptt export <template> --target html`.
+| Check | Local (`/template-check`) | CI (`validate.yml`) |
+|---|---|---|
+| JSON Schema validation (IR, sources, suggestions, fit) | ✓ | ✓ |
+| Privacy guards: no Office files, nothing from `inbox/`, allow-list schemas, no fields outside the allow-list in reference features | ✓ | ✓ |
+| Render every variant to HTML and SVG without errors | ✓ | ✓ |
+| Visual regression vs committed `previews/` (template changes are intentional, so the PR shows before/after) | ✓ | ✓, previews uploaded as an artifact |
+| Visual fidelity vs original slides (LibreOffice render of the source, SSIM + box IoU) | ✓ retained decks only, needs the sources store | — |
+| Claude visual review of screenshots | ✓ template renders always; originals only if 3.4 allows | — |
+| HTML vs SVG consistency (< 2% pixel difference) | ✓ | ✓ |
+| Fit model evaluation (held-out accuracy, no overflow rate) | ✓ | ✓ |
+| Unit and golden-IR tests on the synthetic corpus | ✓ | ✓ |
 
 ---
 
@@ -400,66 +503,52 @@ CLI wraps the same calls: `pptt create a.pptx b.pptx --reference-only b.pptx`, `
 
 | # | Milestone | Scope | Done when |
 |---|---|---|---|
-| **M0** | Foundations | Repo, IR JSON Schema, docker compose (app, worker, Postgres, LibreOffice, vLLM), test corpus of ~30 varied decks, CI. | `docker compose up` runs everything offline; corpus renders to PNG in CI. |
-| **M1** | Single-deck parse → IR | Inheritance resolution, geometry, placeholder layouts, **typography capture**, **image styling capture**, tokens. | IR validates for all corpus decks; font sizes match PowerPoint's effective sizes on a hand-checked sample. |
-| **M2** | Static HTML exporter | Layouts, type scale, text fitting with real metrics, image styles, fonts, gallery + print CSS. | SSIM ≥ 0.90 vs LibreOffice render on empty layouts; image-style test deck matches visually. |
-| **M3** | Batch + clustering | Multi-file upload, layout/variant clustering, slot statistics, content profiles. | 5 decks from one brand → one template, no duplicate variants (manual review). |
-| **M4** | Retention model | Reference-only path on tmpfs, allow-list serializer, purge log, suggestions for colours, fonts and font sizes. | Canary leak test passes; every reference deck has a purge record; their colours, fonts and sizes appear only as suggestions. |
-| **M5** | Team UI | Name tag, proposed/published versions, review and suggestion decisions, activity log, settings, font library. | One person uploads, another reviews and approves from their own browser; activity log shows both. |
-| **M6** | Content-fit learning | Envelopes, fit scoring, shared + per-template ranking, LLM structuring of raw text, override feedback. | On held-out slides from retained decks, the chosen variant matches the original's (or is rated good by reviewers) in ≥ 80% of cases, including templates built from a single deck; no overflow in ≥ 95%. |
-| **M7** | Supplementing | Add sources to existing templates, review diff (variants, model changes, suggestions). | Adding a deck yields a reviewable diff; earlier versions export unchanged. |
-| **M8** | SVG exporter | Shared layout engine, `<defs>` for image styles, font embedding/outlining. | Same SSIM bar as HTML; HTML and SVG of the same slide differ by < 2% of pixels. |
-| **M9** | Hardening | Sandboxing review, backups and restore drill, basic monitoring. | A 5-deck batch analyses in under 5 minutes on the target host; restore from backup works. |
+| **M0** | Scaffold | `pptt` package skeleton, IR schemas, `pptt.toml`, `pptt init` + pre-commit hook, `.claude` settings and guard hook, skill stubs, synthetic corpus generator, `validate.yml`, cloud environment setup script. | `pptt doctor` passes locally and in a cloud session; CI green; guard hook blocks a test read of `inbox/reference/`. |
+| **M1** | Single-deck extraction | Inheritance, geometry, placeholder layouts, **typography**, **image styling**, tokens. | IR validates for the corpus; font sizes match PowerPoint's effective sizes on a hand-checked sample. |
+| **M2** | HTML exporter + checks | HTML export, text fitting, image styles, fonts; `pptt check` with visual diff; `/template-check`. | SSIM ≥ 0.90 vs LibreOffice render on empty layouts; image-style test deck matches. |
+| **M3** | Pages site v1 | `pptt site build`, home/template/variant pages, downloads, `pages.yml`. | Merging a template to `main` publishes it on Pages within minutes. |
+| **M4** | Batch, clustering, `/template-new` end to end | Multi-deck extraction, layout/variant clustering, Claude labelling and naming, branch + PR creation. | 5 decks from one brand → one template PR with no duplicate variants (manual review). |
+| **M5** | Retention and suggestions | Reference-only path, allow-list, purge records, sources store, suggestions + `/template-suggestions`, `/template-retention`. | Canary leak test passes (section 16); colours, fonts and sizes from reference decks appear only in `suggestions.json`. |
+| **M6** | Content-fit learning | Profiles, envelopes, shared + per-template ranking, fit scoring, `/template-fill`, overrides. | ≥ 80% variant match on held-out slides, including single-deck templates; no overflow in ≥ 95%. |
+| **M7** | Supplementing + versions | `/template-add`, `pptt diff` in PRs, tags, versioned site paths. | Adding a deck yields a readable PR diff; earlier versions remain on the site unchanged. |
+| **M8** | SVG exporter | SVG export sharing the layout engine; SVG on site and in downloads. | Same SSIM bar as HTML; HTML vs SVG < 2% difference. |
+| **M9** | Site playground (stretch) | JS port of envelope matching + fit scoring. | Playground choice matches `pptt fit` on the test set. |
 
 ---
 
 ## 16. Testing strategy
 
-- **Visual regression:** Playwright screenshots of HTML/SVG vs LibreOffice renders; SSIM plus per-element box IoU.
-- **Typography tests:** a deck covering every inheritance path and autofit mode; assert effective sizes.
-- **Image-style tests:** a deck with one image per effect in section 7; per-effect screenshot comparison and an "unsupported" report check.
-- **Golden IR snapshots** for the corpus.
-- **Privacy leak tests:** canary strings in reference-only decks (text, notes, alt text, chart data, doc properties, EXIF, master images); assert none appear in DB dumps, the data volume, logs, LLM requests or exports; assert reference-deck colours, font families and font sizes appear only in `suggestions`; assert nothing from them is ever written outside tmpfs.
-- **Fit-model tests:** held-out evaluation per template; determinism (same input → same variant).
-- **Network tests:** worker and LLM containers cannot reach the internet; the app is not bound to a public interface by default.
+- **Visual regression:** Playwright screenshots of HTML/SVG vs LibreOffice renders (locally) and vs committed previews (CI).
+- **Typography tests:** synthetic deck covering every inheritance path and autofit mode.
+- **Image-style tests:** synthetic deck with one image per effect in section 7.
+- **Golden IR snapshots** for the synthetic corpus.
+- **Privacy leak tests:** reference-only test decks contain unique canary strings in text, notes, alt text, chart data, document properties, EXIF and master images. After `pptt extract`, assert the canaries appear nowhere in the repo working tree, git index, `out/`, temp directories or `pptt`'s printed output; assert their colours, fonts and sizes appear only in `suggestions.json`; assert the inbox file is gone.
+- **Guard tests:** the Claude Code hook blocks Read/Grep/Bash access to `inbox/reference/` and the sources store; the pre-commit hook and CI reject Office files and `inbox/` paths.
+- **Fit tests:** held-out evaluation per template; determinism (same input → same variant).
+- **Site tests:** build the site from fixture templates; link check; no files outside `templates/` and `site/` in `_site/`.
 
 ---
 
-## 17. Risks and decisions
+## 17. Risks, decisions and open questions
 
 **Risks**
 - *Text rendering differences* between PowerPoint and browsers. Mitigation: own wrapping with real metrics; overflow warnings.
-- *Font licensing:* the team must upload fonts it is licensed to use on the web; fallbacks otherwise.
-- *Small templates* (1–5 decks): little per-template data. Mitigation: envelopes and fit scoring work from one example; a shared model learns across all templates; overrides add examples.
-- *No login:* anyone who can reach the site can delete or change templates. Mitigation: internal-only binding, confirmations, activity log, versioning (nothing published is overwritten), nightly backups.
-- *Exotic image effects* (artistic filters, 3D bevels) have no exact CSS/SVG equivalent. Mitigation: closest approximation plus an explicit report.
+- *Public site and repo:* anything merged is public. Mitigation: sample content only on the site, commit guards, assets published only on approval.
+- *Font licensing:* brand fonts can't usually be published. Mitigation: fallbacks on the site, real fonts kept in the private store for local use.
+- *Hook coverage:* Bash command matching can't catch every possible way of reading a file. Mitigation: `pptt`'s allow-list is the primary protection; the hook is a second line.
+- *Deleted files on personal machines* may linger in backups. Mitigation: cloud sessions or unsynced inbox for reference-only decks (9.4).
+- *Small templates:* little per-template data. Mitigation: envelopes from one example, shared model, overrides.
+- *Exotic image effects* have no exact CSS/SVG equivalent. Mitigation: closest approximation plus an explicit report.
 
 **Decisions recorded**
-- LLM: GPU host, capable open-weight model via vLLM; no small-model fallback planned.
-- Access: no SSO or accounts; internal hosting; name tag for attribution only.
-- Reference-only font sizes: suggestions, like colours and font families.
-- Scale: ~5 users, ~20 templates, 1–5 decks per template.
-- Input: PowerPoint only.
+- Two components in one repo: `pptt` run from Claude Code, and a GitHub Pages site built by Actions.
+- Claude (in Claude Code) does the judgement work; no self-hosted LLM. Claude sees only content-free summaries of reference-only decks.
+- Git is the shared state: PRs for review, merges to publish, tags for versions.
+- Reference-only colours, font families and font sizes are suggestions.
+- Scale: ~5 users, ~20 templates, 1–5 decks per template. Input: PowerPoint only.
 
----
-
-## 18. Repository layout
-
-```
-ppt-templater/
-├─ schema/                  template-ir.schema.json
-├─ backend/
-│  ├─ app/api/              FastAPI routes
-│  ├─ app/ingest/           validation, conversion, quarantine
-│  ├─ app/analysis/         inheritance, typography, image styles, geometry, clustering, labelling
-│  ├─ app/fit/              content profiles, envelopes, ranking model, fit scoring
-│  ├─ app/retention/        allow-list serializer, purge, suggestions
-│  ├─ app/templates/        merge, versioning, review
-│  ├─ app/llm/              client for the local LLM endpoint
-│  └─ tests/
-├─ render/                  pptt.render: html, svg, tokens; layout + text-fitting engine
-├─ web/                     team UI
-├─ cli/                     pptt CLI
-├─ corpus/                  test decks (license-cleared)
-└─ infra/                   docker-compose, backup scripts
-```
+**Open questions**
+1. **Public templates:** the repo is public, so the Pages site will be too. Is it acceptable for the templates (layouts, colours, type scale, approved logos) to be publicly visible? If not: private repo with private Pages needs GitHub Enterprise Cloud; otherwise skip Pages and share downloads privately.
+2. **Sources store:** a separate private GitHub repo (recommended) or a shared drive?
+3. **Claude and retained content:** the earlier plan required a self-hosted model. Using Claude Code means what Claude reads goes to Anthropic. Should Claude be allowed to read retained-deck text and slide images for better labelling and visual review (`claude_reads_retained_content`), or keep it off as planned?
+4. **Where reference-only decks are processed:** require cloud sessions for them (strongest deletion guarantee), or allow team members' own computers?
