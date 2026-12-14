@@ -268,8 +268,9 @@ def test_extract_refuses_existing_and_reference(tmp_repo, corpus, capsys):
     _waiting(tmp_repo, "basic.pptx", corpus)
     assert cli.main(["--llm-provider", "none", "extract", "--new", "Taken"]) == 1
     _waiting(tmp_repo, "typography.pptx", corpus, mode="reference")
+    # reference-only decks need a cloud session (CLAUDE_CODE_REMOTE is cleared by the fixture)
     assert cli.main(["--llm-provider", "none", "extract", "--new", "Ref", "--deck", "typography.pptx"]) == 2
-    assert "M5" in capsys.readouterr().err
+    assert "cloud session" in capsys.readouterr().err
     assert (tmp_repo / "inbox" / "reference" / "typography.pptx").exists()
 
 

@@ -757,6 +757,11 @@ def describe_variant(variant: dict) -> str:
             parts.append(one if n == 1 else f"{n} {many}")
     if not parts:
         return "title only" if any(e["kind"] == "slot" and e["role"] == "title" for e in variant["elements"]) else "no text"
+    styles = {(e.get("image") or {}).get("style") for e in variant["elements"]
+              if e["kind"] == "slot" and e["role"] == "image" and not e.get("optional")}
+    if len(styles) == 1 and None not in styles:
+        style = next(iter(styles)).rsplit(".", 1)[-1].replace("-", " ")
+        parts = [f"{p} ({style})" if p.endswith(("image", "images")) else p for p in parts]
     return ", ".join(parts)
 
 

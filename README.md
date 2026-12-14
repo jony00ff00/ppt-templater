@@ -42,13 +42,25 @@ For Claude Code cloud sessions, `infra/cloud-setup.sh` is a ready-made environme
 | `pptt guard precommit\|ci` | Refuses anything that could leak deck content into this repo |
 | `pptt inbox list\|add\|remove` | Decks waiting for extraction (names and sizes only) |
 | `pptt llm show\|test\|pending\|answer` | The configured LLM, a content-free smoke test, and the `host` task queue |
-| `pptt extract --new <name> [--deck <file>]…` | Turns the retained decks waiting (or the named ones) into one template in `templates/<slug>/`, merging matching layouts and variants across decks, and stores stripped copies in `sources/<slug>/` |
+| `pptt extract --new <name> [--deck <file>]…` | Turns the decks waiting (or the named ones) into one template in `templates/<slug>/`, merging matching layouts and variants across decks. Retained decks are stored stripped in `sources/<slug>/`; reference-only decks (cloud sessions only) add structure, are deleted, and leave a purge record and suggestions |
 | `pptt summary <slug> [--out FILE]` | Markdown summary of a template (sources, layouts, variants, tokens, check results) for its pull request |
 | `pptt site build [slug…] [--out DIR]` | Builds the static site into `_site/` (reads only `templates/`, `site/` and `schema/`); open `_site/index.html` or serve the folder |
 | `pptt check [slug] [--update-previews] [--no-fidelity]` | Validates and renders every variant to HTML, compares with committed previews and with LibreOffice renders of the retained decks; report in `out/check/<slug>/` |
+| `pptt suggestions list <slug> [--all] [--json]` | Colours, fonts and sizes noted from reference-only decks |
+| `pptt suggestions decide <slug> <id> add\|alternate\|map\|step\|dismiss [--to TOKEN] [--name NAME]` | Records a decision and applies it to the template's tokens |
+| `pptt purge [--template <slug> --source <id>]` | Deletes reference-only decks waiting; with a source, converts a retained deck to reference-only |
 | `pptt corpus build` | Generates the synthetic test decks into `tests/corpus/out/` |
 
-`pptt purge` arrives in a later milestone.
+### Reference-only decks
+
+A deck added with `pptt inbox add <file> --reference` is never read by the model and never
+committed. `pptt extract` reads it in memory through an allow-list (slot roles, boxes, length
+buckets, image styles, chart and table shapes), merges that structure into the template styled
+with the template's own tokens, notes its colours, fonts and sizes in `suggestions.json`, and then
+deletes it, also if extraction fails. `sources.json` keeps only a purge record: a label, a salted
+fingerprint (so the same deck is recognised and `pptt check` can tell if it reappears in
+`sources/`), the slide count and the list of fields kept. This runs only in Claude Code cloud
+sessions.
 
 ### What `pptt extract` produces
 

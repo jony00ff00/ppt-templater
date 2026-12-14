@@ -8,7 +8,7 @@ import pytest
 from pptx import Presentation
 
 from pptt import cli, schemas
-from pptt.corpus import CANARIES, build
+from pptt.corpus import CANARIES, CANARY_DESIGN, build
 from pptt.doctor import find_soffice
 
 
@@ -45,6 +45,10 @@ def test_every_canary_is_planted(corpus):
     blob = all_bytes(out / "canary-reference.pptx")
     for kind, canary in CANARIES.items():
         assert canary.encode() in blob, kind
+    for colour in CANARY_DESIGN["colors"]:
+        assert colour[1:].upper().encode() in blob.upper(), colour
+    assert CANARY_DESIGN["font"].encode() in blob
+    assert f'sz="{CANARY_DESIGN["pt"] * 100}"'.encode() in blob
 
 
 def test_image_effects_present(corpus):
@@ -150,8 +154,10 @@ def test_cli_inbox_rejects_non_pptx(tmp_repo, tmp_path):
     assert cli.main(["inbox", "add", str(f), "--retain"]) == 1
 
 
-def test_cli_not_yet(tmp_repo):
-    assert cli.main(["purge"]) == cli.EXIT_USAGE  # still a later milestone (M5)
+def test_cli_purge_with_nothing_waiting(tmp_repo, capsys):
+    assert cli.main(["purge"]) == 0
+    assert "No reference-only decks" in capsys.readouterr().out
+    assert cli.main(["purge", "--source", "src-1"]) == cli.EXIT_USAGE   # needs --template too
 
 
 def test_cli_guard_ci_on_this_repo(repo_root, monkeypatch):

@@ -94,6 +94,9 @@ def check_template(root: Path, slug: str, *, update_previews: bool = False, fide
         if p.exists():
             for err in schemas.errors(repo.schema_dir(root), schema, json.loads(p.read_text())):
                 res.errors.append(f"{name}: {err}")
+    if res.errors:
+        return res
+    _sources_integrity(root, folder, res)
 
     try:
         rendered = render_all(ir, out, folder / "assets")
@@ -136,6 +139,45 @@ def check_template(root: Path, slug: str, *, update_previews: bool = False, fide
         _fidelity(root, folder, ir, res, out, browser)
     (out / "report.md").write_text(report_markdown(res), encoding="utf-8")
     return res
+
+
+def _sources_integrity(root: Path, folder: Path, res: Result) -> None:
+    """Retained decks are present with the registered hash; nothing unregistered sits beside them;
+    no file matches a reference-only deck's fingerprint; variants name only known sources."""
+    from pptt.config import load
+    from pptt.privacy import reference_hmac, sha256
+    src_file = folder / "sources.json"
+    if not src_file.exists():
+        return
+    sources = json.loads(src_file.read_text())["sources"]
+    cfg = load(root)
+    registered = set()
+    hmacs = {s["hmac"] for s in sources if s["retention"] == "reference_only"}
+    for s in sources:
+        if s["retention"] != "retained":
+            continue
+        registered.add(s["path"])
+        p = root / s["path"]
+        if not p.exists():
+            res.errors.append(f"{s['id']}: {s['path']} is registered but missing")
+        elif _is_lfs_pointer(p):
+            res.notes.append(f"{s['id']}: {s['path']} is not checked out (Git LFS pointer); hash not verified.")
+        elif sha256(p.read_bytes()) != s["sha256"]:
+            res.errors.append(f"{s['id']}: {s['path']} does not match the sha256 in sources.json")
+    slug_dir = root / cfg.sources_path / folder.name
+    for p in sorted(slug_dir.rglob("*")) if slug_dir.is_dir() else []:
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel not in registered:
+            res.errors.append(f"{rel} is not registered as a retained deck in sources.json")
+        if hmacs and not _is_lfs_pointer(p) and reference_hmac(p.read_bytes(), cfg.hmac_salt) in hmacs:
+            res.errors.append(f"{rel} is a deck recorded as reference-only and purged: it must not be stored")
+    ids = {s["id"] for s in sources}
+    ir = assemble_folder(folder)
+    unknown = sorted({sid for l in ir["layouts"] for v in l["variants"] for sid in v.get("sources", [])} - ids)
+    if unknown:
+        res.errors.append(f"variants refer to sources not in sources.json: {', '.join(unknown)}")
 
 
 def _fidelity(root: Path, folder: Path, ir: dict, res: Result, out: Path, browser) -> None:

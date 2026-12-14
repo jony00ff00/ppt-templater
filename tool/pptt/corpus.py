@@ -59,6 +59,10 @@ CANARIES = {
     "hidden_slide": "CANARY-HIDDEN-4b5f",
 }
 
+# Design values only the canary deck uses. From a reference-only deck they may appear in
+# suggestions.json and nowhere else.
+CANARY_DESIGN = {"colors": ["#7A3E9D", "#3E9D7A"], "font": "Canary Sans", "pt": 37}
+
 FIXED_TIME = dt.datetime(2026, 1, 1, 12, 0, 0)
 WIDE = (Emu(12192000), Emu(6858000))  # 13.333 x 7.5 in, exact 16:9
 
@@ -418,15 +422,23 @@ def build_canary(out: Path) -> Path:
         f'<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1000"/><a:t>{c["master_text"]}</a:t>'
         f'</a:r></a:p></p:txBody></p:sp>'))
 
+    d = CANARY_DESIGN
     s = prs.slides.add_slide(_layout(prs, "Title and Content"))
     s.shapes.title.text = c["title"]
+    s.shapes.title.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor.from_string(d["colors"][0][1:])
     s.placeholders[1].text = f"Body text {c['text']}"
+    run = s.placeholders[1].text_frame.paragraphs[0].runs[0]
+    run.font.name, run.font.size = d["font"], Pt(d["pt"])
     s.notes_slide.notes_text_frame.text = f"Speaker notes {c['notes']}"
 
     s = _title_only(prs, "Picture")
     pic = s.shapes.add_picture(_image(fmt="JPEG", exif_text=c["exif"]), Inches(3), Inches(1.6), Inches(6), Inches(4.5))
     pic._element.nvPicPr.cNvPr.set("descr", c["alt_text"])
     pic.name = c["shape_name"]
+    band = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(7.1), Inches(13.333), Inches(0.4))
+    band.fill.solid()
+    band.fill.fore_color.rgb = RGBColor.from_string(d["colors"][1][1:])
+    band.line.fill.background()
 
     s = _title_only(prs, "Chart")
     data = CategoryChartData()

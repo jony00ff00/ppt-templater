@@ -90,12 +90,12 @@ def cmd_inbox_remove(args) -> int:
 
 
 def cmd_extract(args) -> int:
-    from pptt.extract.run import ExtractError, ReferenceNotYet, extract_new
+    from pptt.extract.run import ExtractError, ReferenceNotAllowed, extract_new
     from pptt.privacy import PrivacyViolation
     cfg = _config(args)
     try:
         out = extract_new(cfg, args.new, args.deck)
-    except ReferenceNotYet as e:
+    except ReferenceNotAllowed as e:
         print(e, file=sys.stderr)
         return EXIT_USAGE
     except (ExtractError, PrivacyViolation) as e:
@@ -106,11 +106,20 @@ def cmd_extract(args) -> int:
         print("Nothing was written. Answer the tasks listed by `pptt llm pending`, then run this command again.")
         return EXIT_PENDING
     rel = out.folder.relative_to(cfg.root)
-    if len(out.decks) == 1:
+    n = len(out.decks) + len(out.references)
+    if n == 1:
         print(f"Created {rel}/ from a {out.slides}-slide deck: {out.layouts} layouts, {out.variants} variants.")
     else:
-        print(f"Created {rel}/ from {len(out.decks)} decks ({out.slides} slides): "
+        print(f"Created {rel}/ from {n} decks ({out.slides} slides): "
               f"{out.layouts} layouts, {out.variants} variants.")
+    if out.references:
+        print(f"Reference-only: {', '.join(out.references)} read for structure and deleted "
+              f"({out.reference_new} new variants, {out.reference_matched} slides matched existing ones).")
+        if out.suggestions:
+            print(f"{out.suggestions} colour, font or size suggestions are waiting in {rel}/suggestions.json "
+                  "(review them with /template-suggestions or `pptt suggestions`).")
+    if out.decks:
+        print("These retained decks will be public once pushed: " + ", ".join(out.decks) + ".")
     for d in out.duplicates:
         print(f"Skipped a duplicate: {d}.")
     for w in out.warnings:
@@ -137,6 +146,62 @@ def cmd_summary(args) -> int:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
         print(text, end="")
+    return EXIT_OK
+
+
+def cmd_purge(args) -> int:
+    from pptt.retention.commands import RetentionError, change_retention, purge_waiting
+    cfg = _config(args)
+    if args.source or args.template:
+        if not (args.source and args.template):
+            print("Changing a deck's retention needs both --template and --source.", file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            ch = change_retention(cfg, args.template, args.source)
+        except RetentionError as e:
+            print(f"Cannot change retention: {e}", file=sys.stderr)
+            return EXIT_FAIL
+        print(f"{args.source} is now {ch.label}: removed {ch.removed_file}.")
+        print(f"Stripped content it alone contributed from {ch.variants_stripped} variant(s): "
+              f"{ch.texts_removed} decorative text(s), {len(ch.assets_removed)} image asset(s).")
+        print("Commit the change (`git add -A templates/ sources/`). The file stays in git history, and in "
+              "copies anyone already downloaded, until history is rewritten (PLAN.md section 9.2).")
+        return EXIT_OK
+    n = purge_waiting(cfg.root)
+    print(f"Deleted {n} reference-only deck(s) waiting in the inbox." if n else "No reference-only decks are waiting.")
+    return EXIT_OK
+
+
+def cmd_suggestions(args) -> int:
+    from pptt.retention.commands import RetentionError, decide, list_suggestions
+    root = repo.find_root()
+    try:
+        if args.sug_cmd == "decide":
+            s, changes = decide(root, args.slug, args.id, args.decision, to=args.to, name=args.name)
+            print(f"{s['id']} ({s['kind']} {s['value']}): {s['status']}"
+                  + (f" → {s['mappedTo']}" if s.get("mappedTo") else ""))
+            for c in changes:
+                print(f"  {c}")
+            return EXIT_OK
+        items = list_suggestions(root, args.slug, include_decided=args.all)
+    except RetentionError as e:
+        print(e, file=sys.stderr)
+        return EXIT_FAIL
+    if args.json:
+        print(json.dumps(items, indent=2))
+        return EXIT_OK
+    if not items:
+        print("No pending suggestions." if not args.all else "No suggestions.")
+        return EXIT_OK
+    for s in items:
+        extra = ""
+        if s["kind"] == "fontSize" and s.get("step"):
+            lo, hi = s.get("current", [None, None])
+            extra = f" (step {s['step']}" + (f", now {lo:g}–{hi:g} pt" if lo is not None else "") + ")"
+        roles = f" [{', '.join(s.get('roles', []))}]" if s.get("roles") else ""
+        unit = " pt" if s["kind"] == "fontSize" else ""
+        print(f"{s['id']:10} {s['status']:12} {s['kind']:10} {s['value']}{unit}{extra}  ×{s['count']} "
+              f"from {s['source']}{roles}")
     return EXIT_OK
 
 
@@ -181,11 +246,6 @@ def cmd_check(args) -> int:
         if r.out_dir:
             print(f"     report: {r.out_dir.relative_to(root)}/report.md")
     return EXIT_OK if all(r.ok for r in results) else EXIT_FAIL
-
-
-def cmd_not_yet(args) -> int:
-    print(f"`pptt {args.command}` arrives in a later milestone (see PLAN.md section 15).", file=sys.stderr)
-    return EXIT_USAGE
 
 
 def cmd_llm_show(args) -> int:
@@ -357,10 +417,25 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--out", help="output folder (default: _site)")
     x.set_defaults(func=cmd_site_build)
 
-    for name, helptext in (("purge", "purge reference-only decks (M5)"),):
-        s = sub.add_parser(name, help=helptext)
-        s.add_argument("rest", nargs=argparse.REMAINDER)
-        s.set_defaults(func=cmd_not_yet)
+    s = sub.add_parser("purge", help="delete reference-only decks waiting, or make a retained source reference-only")
+    s.add_argument("--template", metavar="SLUG", help="with --source: the template whose source changes")
+    s.add_argument("--source", metavar="ID", help="with --template: the retained source (e.g. src-2) to purge")
+    s.set_defaults(func=cmd_purge)
+
+    s = sub.add_parser("suggestions", help="colours, fonts and sizes noted from reference-only decks")
+    ssub = s.add_subparsers(dest="sug_cmd", required=True)
+    x = ssub.add_parser("list", help="list pending suggestions")
+    x.add_argument("slug")
+    x.add_argument("--all", action="store_true", help="include decided ones")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_suggestions)
+    x = ssub.add_parser("decide", help="record a decision on one suggestion")
+    x.add_argument("slug")
+    x.add_argument("id")
+    x.add_argument("decision", choices=["add", "alternate", "map", "step", "dismiss"])
+    x.add_argument("--to", metavar="TOKEN", help="for map: the token, e.g. token:color.accent1")
+    x.add_argument("--name", help="for add: the new token's name")
+    x.set_defaults(func=cmd_suggestions)
     return p
 
 

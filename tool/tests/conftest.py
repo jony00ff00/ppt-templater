@@ -30,6 +30,7 @@ def tmp_repo(tmp_path: Path, monkeypatch) -> Path:
     git(root, "config", "user.name", "test")
     git(root, "config", "commit.gpgsign", "false")
     monkeypatch.setenv("PPTT_ROOT", str(root))
-    for var in ("PPTT_LLM_PROVIDER", "PPTT_LLM_MODEL", "PPTT_LLM_BASE_URL", "PPTT_LLM_API_KEY_ENV"):
+    for var in ("PPTT_LLM_PROVIDER", "PPTT_LLM_MODEL", "PPTT_LLM_BASE_URL", "PPTT_LLM_API_KEY_ENV",
+                "CLAUDE_CODE_REMOTE"):   # tests that need a cloud session set it themselves
         monkeypatch.delenv(var, raising=False)
     return root

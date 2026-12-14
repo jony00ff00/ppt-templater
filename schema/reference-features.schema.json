@@ -56,6 +56,16 @@
           }
         }
       }
+    },
+    "imageStyles": {
+      "description": "Image styles used by image slots, by name. Colours in them are observations: they are mapped to the template's tokens before anything is written.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "template-ir.schema.json#/$defs/imageStyle"
+      }
     }
   },
   "$defs": {

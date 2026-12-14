@@ -5,19 +5,26 @@ description: Walk the user through colour, font family and font size suggestions
 
 # /template-suggestions <slug>
 
-Go through `templates/<slug>/suggestions.json` entries with status `pending`, one at a time.
+Colours, font families and font sizes seen in reference-only decks never enter a template on
+their own: `pptt` notes them in `templates/<slug>/suggestions.json`, and the user decides.
 
-For each, show what it is (swatch hex, font family, or size compared with the current type-scale
-step), where it was used, how often, and which reference deck it came from. Offer:
-
-- **add** as a new token
-- **alternate**: add to an alternate palette (colours) or alternate type scale (sizes)
-- **map** to an existing token
-- **update step** (sizes only): widen the existing step's range
-- **dismiss**
-
-Record decisions with `pptt suggestions decide` *(M5)*, re-render affected layouts with
-`pptt check <slug>`, and commit to the template's open PR.
+1. Work on the template's open branch, or create `template/<slug>/suggestions`.
+2. `pptt suggestions list <slug>` shows the pending ones (`--all` includes decided ones, `--json`
+   gives every field). Go through them one at a time.
+3. For each, show what it is (the hex value, the font family, or the size next to the type-scale
+   step it falls in), where it was used (its roles), how often, and which reference deck it came
+   from. For colours, name the nearest existing token. Then offer:
+   - **add** as a new token: `pptt suggestions decide <slug> <id> add [--name <token>]`
+   - **alternate**: an alternate palette colour, font or size:
+     `pptt suggestions decide <slug> <id> alternate`
+   - **map** to an existing token, i.e. "this is our accent, just a different shade":
+     `pptt suggestions decide <slug> <id> map --to token:color.accent1`
+   - **step** (sizes only): widen that type-scale step's range to include it:
+     `pptt suggestions decide <slug> <id> step`
+   - **dismiss**: `pptt suggestions decide <slug> <id> dismiss`
+   Decided values are not raised again when more reference decks are added.
+4. `pptt check <slug>`, then commit `templates/<slug>/` to the template's PR with a message that
+   lists the decisions.
 
 ## Rules that always apply
 

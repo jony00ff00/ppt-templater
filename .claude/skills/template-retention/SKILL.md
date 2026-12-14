@@ -3,13 +3,22 @@ name: template-retention
 description: Change a retained source deck to reference-only, purging its file and content-bearing features.
 ---
 
-# /template-retention <source-id>
+# /template-retention <slug> <source-id>
 
-*(M5)* Convert a retained source to reference-only with `pptt purge --source <id>`: this removes the
-deck from `sources/`, strips content-bearing features, and records a purge entry. Tell the user
-plainly that the file stays in git history (and in anyone's earlier download) until history is
-rewritten; PLAN.md section 9.2 has the steps. The reverse is not possible: the deck must be added
-again.
+Convert a retained source deck to reference-only.
+
+1. `pptt summary <slug>` lists the template's sources and their ids (`src-1`, ...). Confirm with the
+   user which deck, and tell them plainly before going on:
+   - the file is deleted from `sources/`, but it stays in git history (and in any earlier download
+     or clone) until history is rewritten; PLAN.md section 9.2 has the steps;
+   - this cannot be undone here: to retain it again the deck must be added again.
+2. Create a branch `template/<slug>/retention-<source-id>`.
+3. `pptt purge --template <slug> --source <source-id>`. It needs the real file, not a Git LFS
+   pointer (run `git lfs pull` first if it says so). It removes the deck, strips decorative text
+   and images that only that deck contributed, turns exact text limits into buckets, replaces the
+   source entry with a purge record, and notes the change in the CHANGELOG.
+4. `pptt check <slug>`, then commit and open a PR. Mention the history rewrite again in the PR
+   description if the deck must not stay downloadable.
 
 ## Rules that always apply
 

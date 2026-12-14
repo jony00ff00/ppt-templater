@@ -21,12 +21,18 @@ Create a new template from decks in the inbox.
    **one** template: layouts that match across decks are merged, and slides with the same structure
    become one variant, so decks from the same brand do not produce duplicates. To use only some,
    repeat `--deck <file name>`. Decks with a different slide size are refused (make separate
-   templates); a deck identical to another is skipped. *Reference-only decks arrive in M5; tell the
-   user if they ask for one.* Exit code 3 means the LLM still has to label a layout or name a
-   variant: answer the pending tasks (see below) and run the same command again.
+   templates); a deck identical to another is skipped. Every reference-only deck waiting is used
+   too: only its structure joins the template (styled with the retained decks' colours and fonts,
+   or neutral ones if every deck is reference-only), and it is deleted afterwards, even if
+   extraction fails. Reference-only decks need a cloud session; `pptt` exits with code 2 otherwise.
+   Exit code 3 means the LLM still has to label a layout or name a variant: answer the pending
+   tasks (see below) and run the same command again.
+   Before committing, read the user `pptt`'s line "These retained decks will be public once
+   pushed" and get their explicit yes for each deck it lists.
 6. Summarise what `pptt` created: `pptt summary <slug>` lists sources, layouts, variants (with how
    many slides each covers), tokens and type scale. Confirm purpose labels and variant names with
-   the user; use `/template-curate` for changes.
+   the user; use `/template-curate` for changes. If `pptt` noted suggestions from reference-only
+   decks, offer `/template-suggestions <slug>`.
 7. `pptt check <slug>`. Show the user the side-by-side images in `out/check/<slug>/fidelity/` for
    the lowest-scoring layouts and slides (retained decks only), and explain any warning plainly.
    Then `pptt check <slug> --update-previews` to add the preview snapshots.
