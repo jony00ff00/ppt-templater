@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ t.name }}{% endblock %}
+{% block head %}<style>{{ t.font_css }}</style>{% endblock %}
+{% block crumbs %}<span class="sep">/</span><span>{{ t.name }}</span>{% endblock %}
+{% block main %}
+<div class="head-row">
+  <div>
+    <h1>{{ t.name }}</h1>
+    <p class="meta">Version {{ t.version }} · {{ t.aspect_label }} · {{ t.layouts | length }} layouts · {{ t.variant_count }} variants</p>
+  </div>
+  <div class="actions">
+    <a class="button" href="{{ t.zip }}" download>Download HTML + tokens</a>
+    <a class="button quiet" href="tokens.json" download>tokens.json</a>
+    <a class="button quiet" href="tokens.css" download>tokens.css</a>
+  </div>
+</div>
+
+<nav class="toc"><a href="#colours">Colours</a><a href="#type">Type</a>{% if t.image_styles %}<a href="#images">Image styles</a>{% endif %}<a href="#layouts">Layouts</a>{% if t.changelog %}<a href="#changes">Changelog</a>{% endif %}</nav>
+
+<section id="colours">
+  <h2>Colours</h2>
+  <div class="swatches">
+  {% for name, hex in t.colors.items() %}
+    <button class="swatch" data-copy="{{ hex }}" title="Copy {{ hex }}">
+      <span class="chip-colour" style="background: {{ hex }}"></span>
+      <span class="sw-name">{{ name }}</span><code>{{ hex }}</code>
+    </button>
+  {% endfor %}
+  </div>
+</section>
+
+<section id="type">
+  <h2>Fonts and type scale</h2>
+  <ul class="fonts">
+  {% for f in t.fonts %}
+    <li><strong>{{ f.name }}</strong>: {{ f.family }}{% if f.fallback %} <span class="muted">(shown with {{ f.fallback | join(", ") }} if {{ f.family }} isn't installed)</span>{% endif %}</li>
+  {% endfor %}
+  </ul>
+  <table class="spec type-scale">
+    <thead><tr><th>Step</th><th>Size</th><th>Sample at 960 px slide width</th></tr></thead>
+    <tbody>
+    {% for s in t.type_scale %}
+      <tr><td><code>{{ s.name }}</code></td>
+          <td>{{ "%g" | format(s.pt) }} pt{% if s.min %}<br><span class="muted">min {{ "%g" | format(s.min) }}</span>{% endif %}</td>
+          <td><div class="type-sample" style="font-family: var(--font-{{ 'heading' if 'title' in s.name or 'heading' in s.name else 'body' }}); font-size: {{ '%.2f' | format(s.cqw * 9.6) }}px; font-weight: {{ s.weight }}">The quick brown fox</div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if t.image_styles %}
+<section id="images">
+  <h2>Image styles</h2>
+  <p class="muted">{% for s in t.image_styles %}<code>{{ s }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% if t.has_styles_page %}
+  <div class="thumb wide" style="aspect-ratio: {{ t.aspect }}"><iframe src="html/image-styles.html" title="Image styles" loading="lazy"></iframe></div>
+  {% endif %}
+</section>
+{% endif %}
+
+<section id="layouts">
+  <h2>Layouts</h2>
+  {% for layout in t.layouts %}
+  <h3 id="l-{{ layout.id }}">{{ layout.name }} {% if layout.purpose %}<span class="tag">{{ layout.purpose }}</span>{% endif %}</h3>
+  <div class="grid variants">
+    {% for v in layout.variants %}
+    <a class="card small" href="{{ v.url }}index.html">
+      {% with prefix = "" %}{% include "_thumb.html" %}{% endwith %}
+      <div class="card-body"><strong>{{ v.name }}</strong>{% if v.hidden %} <span class="tag">hidden</span>{% endif %}
+        <p class="meta">{{ v.envelope }}{% if v.evidence %} · seen on {{ v.evidence }} slide{{ "s" if v.evidence != 1 }}{% endif %}</p></div>
+    </a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</section>
+
+{% if t.changelog %}
+<section id="changes" class="changelog">
+  <h2>Changelog</h2>
+  {{ t.changelog | safe }}
+</section>
+{% endif %}
+{% endblock %}

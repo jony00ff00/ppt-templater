@@ -88,8 +88,27 @@ def _words(n: int) -> str:
     return s[0].upper() + s[1:]
 
 
-def sample(variant: dict) -> dict[str, dict]:
-    """Plausible content sized from the variant's own statistics."""
+def capacity(ir: dict | None, el: dict) -> tuple[int, int] | None:
+    """(lines, characters per line) a text slot holds at its type size, or None if unknown."""
+    if not ir or "text" not in el:
+        return None
+    ref = el["text"].get("type") or ""
+    step = ir["tokens"].get("type", {}).get(ref.split(".", 1)[1], {}) if ref.startswith("token:type.") else {}
+    if not step:
+        return None
+    c = ir["canvas"]
+    width_pt = c.get("widthPt", 960.0)
+    height_pt = width_pt * c["baseHeightPx"] / c["baseWidthPx"]
+    ins = el["text"].get("insets") or [7.2, 3.6, 7.2, 3.6]
+    w = el["box"][2] * width_pt - ins[0] - ins[2]
+    h = el["box"][3] * height_pt - ins[1] - ins[3]
+    pt = step["pt"]
+    lines = max(1, int(h / (pt * step.get("lineHeight", 1.2))))
+    return lines, max(8, int(w / (pt * 0.5)))
+
+
+def sample(variant: dict, ir: dict | None = None) -> dict[str, dict]:
+    """Plausible content sized from the variant's own statistics and, given the IR, what each slot holds."""
     out: dict[str, dict] = {}
     body_n = 0
     for el in variant["elements"]:
@@ -99,6 +118,10 @@ def sample(variant: dict) -> dict[str, dict]:
         if el.get("optional"):
             continue  # date, footer and slide number appear only when a deck turns them on
         words = (el.get("constraints") or {}).get("words", {}).get("p50")
+        cap = capacity(ir, el)
+        if cap and role != "body":
+            fit = max(1, cap[0] * cap[1] // 6)          # about six characters a word
+            words = min(words, fit) if words else fit
         if role == "title":
             out[sid] = {"text": _words(min(words or 5, 9))}
         elif role == "subtitle":
@@ -109,6 +132,14 @@ def sample(variant: dict) -> dict[str, dict]:
             items = int((lst.get("items") or {}).get("p50") or 3)
             per = max(3, int((words or items * 7) / max(items, 1)))
             depth = lst.get("maxDepth", 1)
+            if cap:
+                lines_cap, per_line = cap
+                per = min(per, 16)
+                if lines_cap <= 2:                      # a heading-sized box: one short line
+                    out[sid] = {"text": _words(max(1, min(per, per_line // 6)))}
+                    continue
+                item_lines = -(-per * 6 // per_line)
+                items = max(1, min(items, (lines_cap - (1 if depth > 1 else 0)) // item_lines))
             seq: list = []
             for i in range(max(items, 1)):
                 seq.append(_words(min(per, 16)))

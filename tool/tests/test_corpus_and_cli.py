@@ -151,7 +151,7 @@ def test_cli_inbox_rejects_non_pptx(tmp_repo, tmp_path):
 
 
 def test_cli_not_yet(tmp_repo):
-    assert cli.main(["site"]) == cli.EXIT_USAGE  # still a later milestone (M3)
+    assert cli.main(["purge"]) == cli.EXIT_USAGE  # still a later milestone (M5)
 
 
 def test_cli_guard_ci_on_this_repo(repo_root, monkeypatch):

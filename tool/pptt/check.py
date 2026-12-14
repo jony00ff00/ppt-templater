@@ -63,7 +63,7 @@ def render_all(ir: dict, out: Path, assets: Path) -> list[tuple[str, str, Path, 
             empty = d / f"{v['id']}.html"
             empty.write_text(render_variant_page(ir, v, None, mode="preview", asset_url=url), encoding="utf-8")
             filled = d / f"{v['id']}.sample.html"
-            filled.write_text(render_variant_page(ir, v, sample(v), mode="bare", asset_url=url), encoding="utf-8")
+            filled.write_text(render_variant_page(ir, v, sample(v, ir), mode="bare", asset_url=url), encoding="utf-8")
             done.append((layout["id"], v["id"], empty, filled))
     return done
 

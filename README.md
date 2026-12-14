@@ -4,7 +4,8 @@ Turn PowerPoint decks into reusable slide templates, published as static HTML an
 
 - **`pptt`**: a Python tool, run from Claude Code with the skills in `.claude/skills/`, that
   extracts, checks and fills templates. Its output is committed here through pull requests.
-- **Template site**: GitHub Pages, built from `templates/` (from milestone M3).
+- **Template site**: GitHub Pages, built from `templates/` and `site/` by `.github/workflows/pages.yml`
+  on every push to `main`. One-time setup: Settings → Pages → Source: **GitHub Actions**.
 
 See [PLAN.md](PLAN.md) for the full design and milestones. **Status: M0 (scaffold) done.**
 
@@ -42,10 +43,11 @@ For Claude Code cloud sessions, `infra/cloud-setup.sh` is a ready-made environme
 | `pptt inbox list\|add\|remove` | Decks waiting for extraction (names and sizes only) |
 | `pptt llm show\|test\|pending\|answer` | The configured LLM, a content-free smoke test, and the `host` task queue |
 | `pptt extract --new <name> [--deck <file>]` | Turns one retained deck into `templates/<slug>/` and stores a stripped copy in `sources/<slug>/` |
+| `pptt site build [slug…] [--out DIR]` | Builds the static site into `_site/` (reads only `templates/`, `site/` and `schema/`); open `_site/index.html` or serve the folder |
 | `pptt check [slug] [--update-previews] [--no-fidelity]` | Validates and renders every variant to HTML, compares with committed previews and with LibreOffice renders of the retained decks; report in `out/check/<slug>/` |
 | `pptt corpus build` | Generates the synthetic test decks into `tests/corpus/out/` |
 
-`pptt purge` and `site` arrive in later milestones.
+`pptt purge` arrives in a later milestone.
 
 ### What `pptt extract` produces
 

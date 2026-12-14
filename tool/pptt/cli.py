@@ -113,6 +113,20 @@ def cmd_extract(args) -> int:
     return EXIT_OK
 
 
+def cmd_site_build(args) -> int:
+    from pptt.site.build import SiteError, build
+    root = repo.find_root()
+    try:
+        built = build(root, Path(args.out) if args.out else None, args.slugs or None)
+    except SiteError as e:
+        print(e, file=sys.stderr)
+        return EXIT_FAIL
+    for e in built.errors:
+        print(f"error: {e}", file=sys.stderr)
+    print(f"Built {len(built.templates)} template(s), {built.pages} pages into {built.out}.")
+    return EXIT_FAIL if built.errors else EXIT_OK
+
+
 def cmd_check(args) -> int:
     from pptt import check
     root = repo.find_root()
@@ -303,8 +317,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-fidelity", action="store_true", help="skip the comparison with LibreOffice renders")
     s.set_defaults(func=cmd_check)
 
-    for name, helptext in (("purge", "purge reference-only decks (M5)"),
-                           ("site", "build the GitHub Pages site (M3)")):
+    s = sub.add_parser("site", help="the GitHub Pages site")
+    ssub = s.add_subparsers(dest="site_cmd", required=True)
+    x = ssub.add_parser("build", help="build the site from templates/ and site/ into _site/")
+    x.add_argument("slugs", nargs="*", help="templates to include (default: all)")
+    x.add_argument("--out", help="output folder (default: _site)")
+    x.set_defaults(func=cmd_site_build)
+
+    for name, helptext in (("purge", "purge reference-only decks (M5)"),):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("rest", nargs=argparse.REMAINDER)
         s.set_defaults(func=cmd_not_yet)

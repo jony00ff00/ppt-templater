@@ -51,6 +51,9 @@ jobs:
       - name: Check templates (render, previews)
         run: pptt check --no-fidelity
 
+      - name: Build the site (as pages.yml does on main)
+        run: pptt site build --out _site
+
       - name: Build synthetic corpus
         run: pptt corpus build --out tests/corpus/out
 

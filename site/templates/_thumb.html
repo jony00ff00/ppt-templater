@@ -1,0 +1,8 @@
+{# a variant thumbnail: committed PNG preview if there is one, else the live HTML #}
+<div class="thumb" style="aspect-ratio: {{ t.aspect }}">
+{% if v.preview_png %}
+  <img src="{{ prefix }}{{ v.preview_png }}" alt="{{ v.name }}" loading="lazy">
+{% else %}
+  <iframe src="{{ prefix }}{{ v.sample_html }}" title="{{ v.name }}" loading="lazy" tabindex="-1" scrolling="no"></iframe>
+{% endif %}
+</div>

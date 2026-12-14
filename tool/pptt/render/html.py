@@ -537,17 +537,21 @@ def slot(ctx: Ctx, el: dict, content: dict | None) -> str:
                     hint="hint" if ctx.mode == "preview" and not content else "")
         if ctx.mode == "preview" and not content and out:
             out = out.replace("</div></div>", f'</div><span class="hint-label">{esc(el["id"])}</span></div>', 1)
+        if not out and ctx.mode != "preview":   # bare: keep an empty, invisible box to fill
+            out = f'<div class="el img"{attrs} style="{ctx.box_css(el["box"])}"></div>'
         return out
     if "text" in el:
         if not content:
-            if ctx.mode != "preview":
-                return ""
+            if ctx.mode != "preview":           # bare: an empty, styled box ready to fill
+                return text_block(ctx, el, el["text"], None, attrs=attrs)
             body = text_block(ctx, el, el["text"], None, attrs=attrs, extra_cls="hint")
             return body.replace("</div>", f'<span class="hint-label">{esc(el["id"])}</span></div>', 1) \
                 if body.endswith("</div>") else body
         return text_block(ctx, el, el["text"], content, attrs=attrs)
     if content and content.get("html"):
         return f'<div class="el"{attrs} style="{ctx.box_css(el["box"])}">{content["html"]}</div>'
+    if ctx.mode != "preview":
+        return f'<div class="el"{attrs} style="{ctx.box_css(el["box"])}"></div>'
     return _placeholder_box(ctx, el, attrs, f"{el['id']} ({role})")
 
 

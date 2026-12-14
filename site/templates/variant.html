@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ v.name }} · {{ t.name }}{% endblock %}
+{% block crumbs %}<span class="sep">/</span><a href="{{ tbase }}index.html">{{ t.name }}</a><span class="sep">/</span><span>{{ layout.name }}</span>{% endblock %}
+{% block main %}
+<div class="head-row">
+  <div>
+    <h1>{{ v.name }}</h1>
+    <p class="meta">{{ layout.name }}{% if layout.purpose %} · {{ layout.purpose }}{% endif %} · fits {{ v.envelope }}</p>
+  </div>
+  <div class="actions">
+    <button class="button" data-copy-from="bare-html">Copy HTML</button>
+    <a class="button quiet" href="{{ tbase }}{{ v.html }}" download>Download HTML</a>
+    <a class="button quiet" href="{{ tbase }}{{ v.sample_html }}">Open sample</a>
+  </div>
+</div>
+
+<div class="viewer">
+  <div class="viewer-bar" role="group" aria-label="Preview">
+    <button class="chip on" data-show="{{ tbase }}{{ v.sample_html }}">Sample content</button>
+    <button class="chip" data-show="{{ tbase }}{{ v.preview_html }}">Empty, with slots</button>
+    <span class="spacer"></span>
+    <button class="chip" data-width="360">360</button>
+    <button class="chip" data-width="640">640</button>
+    <button class="chip on" data-width="960">960</button>
+    <button class="chip" data-width="">Full</button>
+  </div>
+  <div class="frame-wrap" style="max-width: 960px">
+    <div class="thumb" style="aspect-ratio: {{ t.aspect }}"><iframe id="live" src="{{ tbase }}{{ v.sample_html }}" title="{{ v.name }} preview"></iframe></div>
+  </div>
+</div>
+
+<section>
+  <h2>Slots</h2>
+  {% if spec %}
+  <table class="spec">
+    <thead><tr><th>Slot</th><th>Role</th><th>Kind</th><th>Size</th><th>Font</th><th>Fit / style</th><th>Constraints</th></tr></thead>
+    <tbody>
+    {% for s in spec %}
+      <tr><td><code>{{ s.id }}</code>{% if s.optional %} <span class="tag">optional</span>{% endif %}</td>
+        <td>{{ s.role }}</td><td>{{ s.kind }}</td>
+        <td>{{ s.size or "" }}{% if s.levels %}<br><span class="muted">levels {{ s.levels }} pt</span>{% endif %}<br><span class="muted">{{ s.box }}</span></td>
+        <td>{{ s.font or "" }}</td><td>{{ s.fit or s.style or "" }}</td><td>{{ s.constraints }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">This variant has no content slots.</p>{% endif %}
+  <p class="muted">Fill an element by its <code>data-slot</code> attribute. Text shrinks to fit down to the minimum size when the slot's fit is <code>shrink</code>.</p>
+</section>
+
+<textarea id="bare-html" hidden readonly>{{ bare_html }}</textarea>
+{% endblock %}

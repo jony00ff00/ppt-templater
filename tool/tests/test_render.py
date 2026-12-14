@@ -58,7 +58,7 @@ def test_every_variant_renders_with_its_slots(corpus, tmp_path):
     for name in ("basic.pptx", "brand-1.pptx", "image-styles.pptx", "typography.pptx"):
         ir = _ir(corpus, tmp_path, name)
         for _, v in _variants(ir):
-            page = render_variant_page(ir, v, sample(v))
+            page = render_variant_page(ir, v, sample(v, ir))
             for el in v["elements"]:
                 if el["kind"] == "slot":
                     assert f'data-slot="{el["id"]}"' in page, (name, v["id"], el["id"])
@@ -84,7 +84,7 @@ def test_sizes_are_relative_to_the_slide(corpus, tmp_path):
 def test_image_style_css(corpus, tmp_path):
     ir = _ir(corpus, tmp_path, "image-styles.pptx")
     ctx = Ctx(ir, "bare")
-    pages = "".join(render_slide(ir, v, sample(v), mode="bare", ctx=ctx) for _, v in _variants(ir))
+    pages = "".join(render_slide(ir, v, sample(v, ir), mode="bare", ctx=ctx) for _, v in _variants(ir))
     assert "border-radius:50%" in pages                  # ellipse mask
     assert re.search(r"border-radius:[\d.]+cqw", pages)    # rounded rectangle
     assert "drop-shadow(" in pages                         # shadow and glow
@@ -97,11 +97,13 @@ def test_image_style_css(corpus, tmp_path):
     assert any(k.startswith("duo-") for k in ctx.filters)  # duotone SVG filter
 
 
-def test_empty_preview_shows_hints_bare_shows_nothing(corpus, tmp_path):
+def test_empty_preview_shows_hints_bare_keeps_empty_slots(corpus, tmp_path):
     ir = _ir(corpus, tmp_path, "basic.pptx")
     v = next(v for l, v in _variants(ir) if l["id"] == "title-and-content")
     assert "hint-label" in render_slide(ir, v, None, mode="preview")
-    assert "data-slot" not in render_slide(ir, v, None, mode="bare")
+    bare = render_slide(ir, v, None, mode="bare")
+    assert "hint" not in bare and 'data-slot="title"' in bare
+    assert re.search(r'data-slot="title"[^>]*></div>', bare)   # empty, ready to fill
 
 
 def test_text_is_escaped(corpus, tmp_path):

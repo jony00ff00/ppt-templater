@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Templates{% endblock %}</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{ base }}static/site.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ base }}index.html">Slide templates</a>
+  {% block crumbs %}{% endblock %}
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer class="foot">Built by <code>pptt site build</code> from <code>templates/</code>. Sample content only.</footer>
+<script src="{{ base }}static/site.js"></script>
+</body>
+</html>

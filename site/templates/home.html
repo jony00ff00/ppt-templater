@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Slide templates</h1>
+{% if purposes %}
+<div class="filters" role="group" aria-label="Filter by purpose">
+  <button class="chip on" data-filter="">All</button>
+  {% for p in purposes %}<button class="chip" data-filter="{{ p }}">{{ p }}</button>{% endfor %}
+</div>
+{% endif %}
+{% if not templates %}
+<p class="empty">No templates yet. Create one with <code>/template-new</code> in Claude Code and merge its pull request.</p>
+{% endif %}
+<div class="grid gallery">
+{% for t in templates %}
+  <a class="card" href="t/{{ t.slug }}/index.html" data-purposes="{{ t.purposes | join(' ') }}">
+    {% if t.cover %}{% with v = t.cover, prefix = "t/" ~ t.slug ~ "/" %}{% include "_thumb.html" %}{% endwith %}{% endif %}
+    <div class="card-body">
+      <h2>{{ t.name }}</h2>
+      <p class="meta">v{{ t.version }} · {{ t.layouts | length }} layouts · {{ t.variant_count }} variants · {{ t.aspect_label }}</p>
+      <p class="tags">{% for p in t.purposes %}<span class="tag">{{ p }}</span>{% endfor %}</p>
+    </div>
+  </a>
+{% endfor %}
+</div>
+{% endblock %}
