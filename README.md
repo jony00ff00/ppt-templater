@@ -1,0 +1,69 @@
+# ppt-templater
+
+Turn PowerPoint decks into reusable slide templates, published as static HTML and SVG.
+
+- **`pptt`**: a Python tool, run from Claude Code with the skills in `.claude/skills/`, that
+  extracts, checks and fills templates. Its output is committed here through pull requests.
+- **Template site**: GitHub Pages, built from `templates/` (from milestone M3).
+
+See [PLAN.md](PLAN.md) for the full design and milestones. **Status: M0 (scaffold) done.**
+
+> **This repository is public.** Retained decks are stored in `sources/` and anyone can download
+> them. Reference-only decks are never committed: they are processed in a Claude Code cloud session
+> and deleted, and the model only ever sees content-free summaries of them.
+
+## Setup
+
+```bash
+pip install -e "tool[dev,anthropic]"
+```
+
+```bash
+pptt init
+```
+
+```bash
+pptt doctor
+```
+
+`pptt init` points git at `.githooks/` (a pre-commit content guard plus the Git LFS hooks),
+configures Git LFS for this checkout and creates the git-ignored inbox. You also need
+LibreOffice (for `.ppt` files and reference renders) and Chromium (for screenshots, from M2).
+
+For Claude Code cloud sessions, `infra/cloud-setup.sh` is a ready-made environment setup script.
+
+## Commands available now
+
+| Command | What it does |
+|---|---|
+| `pptt doctor [--ci]` | Checks Python modules, config, schemas, git hooks, Git LFS, LibreOffice, Chromium, LLM settings |
+| `pptt init` | One-time setup of a checkout |
+| `pptt guard precommit\|ci` | Refuses anything that could leak deck content into this repo |
+| `pptt inbox list\|add\|remove` | Decks waiting for extraction (names and sizes only) |
+| `pptt llm show\|test\|pending\|answer` | The configured LLM, a content-free smoke test, and the `host` task queue |
+| `pptt corpus build` | Generates the synthetic test decks into `tests/corpus/out/` |
+
+`pptt extract`, `check`, `purge` and `site` arrive in later milestones.
+
+## Choosing the LLM
+
+Set `[llm]` in `pptt.toml` (a reviewed change for the whole team), or override one run with
+`--llm-provider/--llm-model/--llm-base-url` or the `PPTT_LLM_*` environment variables.
+
+| `provider` | Who answers |
+|---|---|
+| `host` (default) | The agent running `pptt`: in Claude Code, the model Claude Code is using |
+| `anthropic` | The Claude API, through the official SDK (`model` required; key from `api_key_env` or the SDK's own credentials, e.g. `ant auth login`) |
+| `openai_compatible` | Any OpenAI-compatible endpoint at `base_url`: vLLM, Ollama, LM Studio, gateways |
+| `none` | Nobody: rules only, undecided items are asked of the user |
+
+Keys never go in `pptt.toml` (it is public, and `pptt` refuses to load it if it looks like it
+contains one); `api_key_env` names the environment variable instead. Per-task overrides go under
+`[llm.tasks.<task>]`. Whatever the provider, reference-only material is sent only as content-free
+summaries that pass `schema/llm-reference-payload.schema.json`.
+
+## Tests
+
+```bash
+pytest tool/tests -q
+```

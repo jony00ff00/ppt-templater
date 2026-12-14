@@ -1,0 +1,48 @@
+# pptt configuration. This file is PUBLIC: never put a key or token here.
+# API keys are read from environment variables; `api_key_env` holds only the variable's name.
+
+[project]
+canvas_base_width_px = 1920
+
+[retention]
+# What to do with a deck dropped directly into inbox/: "ask", "retained" or "reference_only".
+default = "ask"
+
+[reference_only]
+# Reference-only decks may only be processed in a Claude Code cloud session.
+require_cloud = true
+# Salt for the HMAC used to recognise a re-added reference deck. Public on purpose:
+# it only stops the registry from being a plain file hash.
+hmac_salt = "ppt-templater/reference/v1"
+
+[sources]
+# Retained decks are committed here (Git LFS). The repo is public, so these are public.
+path = "sources"
+# Stripped from the committed copy unless a deck is added with an explicit keep option.
+strip_notes = true
+strip_comments = true
+strip_properties = true
+
+[llm]
+# host              - the agent running pptt answers (in Claude Code: the model Claude Code uses)
+# anthropic         - pptt calls the Claude API directly (needs `pip install -e "tool[anthropic]"`)
+# openai_compatible - any OpenAI-compatible chat-completions endpoint (vLLM, Ollama, LM Studio, gateways)
+# none              - no LLM; rules only, undecided items are asked of the user
+provider = "host"
+model = ""
+base_url = ""
+api_key_env = ""
+vision = true
+reads_retained_content = true
+json_mode = "json_schema"   # openai_compatible: json_schema | json_object | none
+effort = "medium"           # anthropic: low | medium | high | xhigh | max
+fallbacks = "default"       # anthropic: server-side refusal fallbacks, "default" or "none"
+timeout_s = 120
+max_retries = 2
+max_tokens = 16000
+
+# Per-task overrides, e.g. a vision-capable model only for visual review:
+# [llm.tasks.review_render]
+# provider = "anthropic"
+# model = "claude-opus-5-5"
+# api_key_env = "ANTHROPIC_API_KEY"

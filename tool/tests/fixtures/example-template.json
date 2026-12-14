@@ -1,0 +1,64 @@
+{
+  "id": "example",
+  "name": "Example brand",
+  "version": 3,
+  "canvas": { "aspect": "16:9", "baseWidthPx": 1920, "baseHeightPx": 1080 },
+  "tokens": {
+    "color": { "primary": "#0B3D91", "accent1": "#F2A900", "text": "#1A1A1A", "bg": "#FFFFFF" },
+    "palettes": { "alt": { "primary": "#2E8B57" } },
+    "font": {
+      "heading": { "family": "Montserrat", "fallback": ["Arial", "sans-serif"], "webSafe": true },
+      "body": { "family": "Open Sans", "fallback": ["Arial", "sans-serif"], "webSafe": true }
+    },
+    "type": {
+      "title": { "pt": 44, "minPt": 36, "rangePt": [40, 44], "lineHeight": 1.0, "weight": 700 },
+      "body": { "pt": 18, "minPt": 14, "lineHeight": 1.2, "levels": [{ "pt": 18, "indent": 0 }, { "pt": 16, "indent": 0.02 }] },
+      "caption": { "pt": 12 }
+    },
+    "imageStyle": {
+      "rounded-shadow": {
+        "mask": { "preset": "roundRect", "radius": 0.04 },
+        "border": { "width": 2, "color": "token:color.bg" },
+        "shadow": { "kind": "outer", "blur": 12, "dist": 4, "angle": 90, "color": "#000000", "alpha": 0.25 }
+      },
+      "duotone-primary": { "recolor": { "kind": "duotone", "dark": "token:color.primary", "light": "#FFFFFF" } }
+    },
+    "space": [8, 16, 24, 48, 96]
+  },
+  "assets": [{ "id": "logo", "kind": "svg", "uri": "assets/logo.svg", "approvedBy": "PR 12" }],
+  "layouts": [
+    {
+      "id": "comparison",
+      "purpose": "comparison",
+      "labelledBy": { "method": "llm", "provider": "host", "model": "host" },
+      "variants": [
+        {
+          "id": "comparison-2col",
+          "name": "Comparison, 2 columns",
+          "envelope": { "items": [2, 2], "wordsPerItem": [10, 80], "images": [0, 2] },
+          "evidence": 14,
+          "sources": ["src-1"],
+          "background": { "fill": "token:color.bg" },
+          "elements": [
+            { "kind": "shape", "geom": "rect", "box": [0, 0, 1, 0.12], "fill": "token:color.primary" },
+            {
+              "kind": "slot", "id": "title", "role": "title", "box": [0.05, 0.02, 0.9, 0.08],
+              "text": { "font": "token:font.heading", "type": "token:type.title", "color": "#FFFFFF", "align": "left", "anchor": "middle", "autofit": "shrink" },
+              "constraints": { "maxLines": 1, "chars": { "p10": 18, "p90": 52 } }
+            },
+            {
+              "kind": "slot", "id": "left", "role": "body", "box": [0.05, 0.18, 0.43, 0.72],
+              "text": { "type": "token:type.body" }, "list": { "maxDepth": 2, "items": { "p90": 6 } }
+            },
+            {
+              "kind": "slot", "id": "right-img", "role": "image", "box": [0.52, 0.18, 0.43, 0.72],
+              "image": { "style": "token:imageStyle.rounded-shadow", "fit": "cover", "aspect": [1.2, 1.6] }
+            },
+            { "kind": "asset", "box": [0.9, 0.92, 0.08, 0.06], "asset": "logo" }
+          ]
+        }
+      ]
+    }
+  ],
+  "fitModel": { "perTemplate": null, "shared": "fit/shared/model.json", "features": ["itemsPerCapacity", "wordsPerSlotCapacity"] }
+}

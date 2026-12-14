@@ -1,0 +1,936 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ppt-templater.local/schema/template-ir.schema.json",
+  "title": "Template IR",
+  "description": "Renderer-neutral description of a template. Exporters and the site read only this.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "canvas",
+    "tokens",
+    "layouts"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "name": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aspect",
+        "baseWidthPx",
+        "baseHeightPx"
+      ],
+      "properties": {
+        "aspect": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?:[0-9]+(\\.[0-9]+)?$"
+        },
+        "baseWidthPx": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "baseHeightPx": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/hexColor"
+          }
+        },
+        "palettes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "font": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/fontToken"
+          }
+        },
+        "type": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/typeStep"
+          }
+        },
+        "imageStyle": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/imageStyle"
+          }
+        },
+        "space": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "uri"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "svg",
+              "font"
+            ]
+          },
+          "uri": {
+            "type": "string"
+          },
+          "approvedBy": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "layouts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/layout"
+      }
+    },
+    "fitModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "perTemplate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shared": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "tokenRef": {
+      "type": "string",
+      "pattern": "^token:[a-zA-Z0-9_.-]+$"
+    },
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+    },
+    "color": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hexColor"
+        },
+        {
+          "$ref": "#/$defs/tokenRef"
+        }
+      ]
+    },
+    "box": {
+      "description": "[x, y, w, h] as fractions of the canvas",
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": -1,
+        "maximum": 2
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "role": {
+      "enum": [
+        "title",
+        "subtitle",
+        "body",
+        "image",
+        "chart",
+        "table",
+        "quote",
+        "caption",
+        "number",
+        "icon",
+        "footer",
+        "date",
+        "slide_number",
+        "logo",
+        "media",
+        "embedded",
+        "other"
+      ]
+    },
+    "purpose": {
+      "enum": [
+        "title",
+        "section",
+        "agenda",
+        "content",
+        "comparison",
+        "feature_grid",
+        "timeline",
+        "process",
+        "kpi",
+        "chart",
+        "table",
+        "quote",
+        "team",
+        "image_feature",
+        "closing",
+        "other"
+      ]
+    },
+    "range": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "fontToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family"
+      ],
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "webSafe": {
+          "type": "boolean",
+          "description": "Licensed for web distribution; may be bundled on the site."
+        }
+      }
+    },
+    "typeLevel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pt"
+      ],
+      "properties": {
+        "pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "indent": {
+          "type": "number"
+        },
+        "bullet": {
+          "type": "string"
+        }
+      }
+    },
+    "typeStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pt"
+      ],
+      "properties": {
+        "pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "minPt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "rangePt": {
+          "$ref": "#/$defs/range"
+        },
+        "lineHeight": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 900
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "letterSpacing": {
+          "type": "number"
+        },
+        "caps": {
+          "enum": [
+            "none",
+            "all",
+            "small"
+          ]
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/typeLevel"
+          }
+        }
+      }
+    },
+    "shadow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "outer",
+            "inner",
+            "perspective"
+          ]
+        },
+        "blur": {
+          "type": "number"
+        },
+        "dist": {
+          "type": "number"
+        },
+        "angle": {
+          "type": "number"
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "imageStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mask": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "preset": {
+              "type": "string"
+            },
+            "radius": {
+              "type": "number"
+            },
+            "path": {
+              "type": "string"
+            }
+          }
+        },
+        "crop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "l": {
+              "type": "number"
+            },
+            "t": {
+              "type": "number"
+            },
+            "r": {
+              "type": "number"
+            },
+            "b": {
+              "type": "number"
+            }
+          }
+        },
+        "fit": {
+          "enum": [
+            "cover",
+            "contain",
+            "stretch",
+            "tile"
+          ]
+        },
+        "border": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "width": {
+              "type": "number"
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "dash": {
+              "type": "string"
+            },
+            "compound": {
+              "type": "string"
+            }
+          }
+        },
+        "shadow": {
+          "$ref": "#/$defs/shadow"
+        },
+        "glow": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number"
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "alpha": {
+              "type": "number"
+            }
+          }
+        },
+        "softEdge": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number"
+            }
+          }
+        },
+        "reflection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dist": {
+              "type": "number"
+            },
+            "size": {
+              "type": "number"
+            },
+            "alpha": {
+              "type": "number"
+            }
+          }
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "recolor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "grayscale",
+                "duotone",
+                "colorChange",
+                "wash"
+              ]
+            },
+            "dark": {
+              "$ref": "#/$defs/color"
+            },
+            "light": {
+              "$ref": "#/$defs/color"
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "brightness": {
+          "type": "number"
+        },
+        "contrast": {
+          "type": "number"
+        },
+        "rotation": {
+          "type": "number"
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "artistic": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "effect": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object"
+            }
+          }
+        },
+        "unsupported": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "textStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "font": {
+          "$ref": "#/$defs/tokenRef"
+        },
+        "type": {
+          "$ref": "#/$defs/tokenRef"
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "align": {
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ]
+        },
+        "anchor": {
+          "enum": [
+            "top",
+            "middle",
+            "bottom"
+          ]
+        },
+        "autofit": {
+          "enum": [
+            "none",
+            "shrink",
+            "resize_shape"
+          ]
+        },
+        "insets": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "wrap": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fill": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/color"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "linear",
+                "radial",
+                "image",
+                "pattern",
+                "none"
+              ]
+            },
+            "angle": {
+              "type": "number"
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "at",
+                  "color"
+                ],
+                "properties": {
+                  "at": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "color": {
+                    "$ref": "#/$defs/color"
+                  }
+                }
+              }
+            },
+            "asset": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        }
+      ]
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxLines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chars": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "p10": {
+              "type": "number"
+            },
+            "p50": {
+              "type": "number"
+            },
+            "p90": {
+              "type": "number"
+            }
+          }
+        },
+        "words": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "p10": {
+              "type": "number"
+            },
+            "p50": {
+              "type": "number"
+            },
+            "p90": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "element": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "box"
+          ],
+          "properties": {
+            "kind": {
+              "const": "shape"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "geom": {
+              "type": "string"
+            },
+            "box": {
+              "$ref": "#/$defs/box"
+            },
+            "fill": {
+              "$ref": "#/$defs/fill"
+            },
+            "line": {
+              "type": "object"
+            },
+            "effects": {
+              "type": "object"
+            },
+            "rotation": {
+              "type": "number"
+            },
+            "text": {
+              "type": "string",
+              "description": "Fixed decorative text that is part of the design (never deck content)."
+            },
+            "textStyle": {
+              "$ref": "#/$defs/textStyle"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "box",
+            "asset"
+          ],
+          "properties": {
+            "kind": {
+              "const": "asset"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "box": {
+              "$ref": "#/$defs/box"
+            },
+            "asset": {
+              "$ref": "#/$defs/id"
+            },
+            "style": {
+              "$ref": "#/$defs/tokenRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "role",
+            "box"
+          ],
+          "properties": {
+            "kind": {
+              "const": "slot"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "role": {
+              "$ref": "#/$defs/role"
+            },
+            "box": {
+              "$ref": "#/$defs/box"
+            },
+            "text": {
+              "$ref": "#/$defs/textStyle"
+            },
+            "list": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "maxDepth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9
+                },
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "p10": {
+                      "type": "number"
+                    },
+                    "p50": {
+                      "type": "number"
+                    },
+                    "p90": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            },
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "style": {
+                  "$ref": "#/$defs/tokenRef"
+                },
+                "fit": {
+                  "enum": [
+                    "cover",
+                    "contain",
+                    "stretch",
+                    "tile"
+                  ]
+                },
+                "aspect": {
+                  "$ref": "#/$defs/range"
+                }
+              }
+            },
+            "chart": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "types": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "series": {
+                  "$ref": "#/$defs/range"
+                }
+              }
+            },
+            "constraints": {
+              "$ref": "#/$defs/constraints"
+            },
+            "optional": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "elements"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "envelope": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/range"
+          }
+        },
+        "evidence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "background": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/fill"
+            }
+          }
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/element"
+          }
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "purpose",
+        "variants"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/purpose"
+        },
+        "labelledBy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "enum": [
+                "rules",
+                "llm",
+                "user"
+              ]
+            },
+            "provider": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          }
+        },
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/variant"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ppt-templater.local/schema/llm-reference-payload.schema.json",
+  "title": "LLM request payload built from reference-only material",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "enum": [
+        "slide",
+        "cluster",
+        "deck"
+      ]
+    },
+    "slide": {
+      "$ref": "reference-features.schema.json#/$defs/slideSummary"
+    },
+    "cluster": {
+      "$ref": "reference-features.schema.json#/$defs/clusterSummary"
+    },
+    "clusters": {
+      "type": "array",
+      "items": {
+        "$ref": "reference-features.schema.json#/$defs/clusterSummary"
+      }
+    },
+    "slideAspect": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)?:[0-9]+(\\.[0-9]+)?$"
+    },
+    "existingLayouts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "purpose"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "reference-features.schema.json#/$defs/id"
+          },
+          "purpose": {
+            "$ref": "reference-features.schema.json#/$defs/purpose"
+          }
+        }
+      }
+    }
+  }
+}

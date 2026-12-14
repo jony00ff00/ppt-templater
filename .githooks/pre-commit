@@ -1,0 +1,12 @@
+#!/bin/sh
+# Installed by `pptt init` (core.hooksPath = .githooks).
+# Refuses commits that would put deck content into this public repository.
+if command -v pptt >/dev/null 2>&1; then
+  exec pptt guard precommit
+fi
+if [ -x ".venv/bin/pptt" ]; then
+  exec .venv/bin/pptt guard precommit
+fi
+echo "pre-commit: pptt is not installed, so the content guard cannot run." >&2
+echo "Install it (pip install -e tool) or commit with care; CI runs the same guard." >&2
+exit 1

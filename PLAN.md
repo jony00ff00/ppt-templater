@@ -351,11 +351,11 @@ Profiles are stored in `templates/<slug>/fit/examples.json`, so the training dat
 | Font families | Repo (tokens) | Repo, **as suggestions** |
 | Content profiles | Repo (`fit/examples.json`) | Repo, bucketed |
 | Logos/images in masters | Template asset only once approved (then public) | **Deleted** |
-| Author, company, file properties | Inside the original (`pptt` warns about them before committing; option to strip) | **Deleted** |
+| Author, company, file properties, speaker notes, comments | **Stripped by default** from the committed copy (can be kept per deck with an explicit choice) | **Deleted** |
 
 ### 9.2 Retained decks in this repo (for now)
 - Retained decks are committed to `sources/<slug>/` and tracked with **Git LFS** (`.gitattributes`: `sources/** filter=lfs`). Check the account's LFS storage and bandwidth allowance; ~20 templates × 1–5 decks is well within normal use, but large image-heavy decks add up.
-- **They are public.** Before committing, the skill shows the list of retained decks and asks the user to confirm each is fine to publish. `pptt` lists document properties (author, company, comments, hidden slides, speaker notes) and offers to strip them from the committed copy.
+- **They are public.** Before committing, the skill shows the list of retained decks and asks the user to confirm each is fine to publish. By default `pptt` **strips** document properties (core, app and custom: author, company, last modified by, etc.), speaker notes and comments from the committed copy, and flags hidden slides for the user to keep or remove. Keeping any of these needs an explicit per-deck choice (`--keep-notes`, `--keep-properties`), recorded in `sources.json`. The SHA-256 registered for the deck is of the stripped copy.
 - Text extracted from retained decks for the content-fit model is stored only as profiles (counts, lengths), not as text; the text stays inside the original file.
 - `pptt check` uses `sources/` for visual-fidelity diffs. CI does not need to fetch LFS objects (`lfs: false` on checkout) except in an optional scheduled job.
 - **Moving to a private store later:** set `sources.path` in `pptt.toml` to a checkout of a private repo or a shared drive and run `pptt sources move`. Removing the decks from this public repo's *history* additionally needs `git filter-repo` (or BFG), a force-push, and pruning LFS objects through GitHub support; copies already downloaded by others can't be recalled. `pptt` documents the steps but does not rewrite history itself.
@@ -554,7 +554,7 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 
 | # | Milestone | Scope | Done when |
 |---|---|---|---|
-| **M0** | Scaffold | `pptt` package skeleton, IR schemas, `pptt.toml`, `pptt init` + pre-commit hook, `.claude` settings and guard hook, skill stubs, synthetic corpus generator, `validate.yml`, cloud environment setup script, Git LFS for `sources/`, **LLM provider layer** (`host`, `anthropic`, `openai_compatible`, `none`) with `pptt llm show/test`. | `pptt doctor` passes locally and in a cloud session; CI green; guard hook blocks a test read of `inbox/reference/`; `pptt llm test` passes against at least `host` and one OpenAI-compatible endpoint. |
+| **M0** ✅ | Scaffold | `pptt` package skeleton, IR schemas, `pptt.toml`, `pptt init` + pre-commit hook, `.claude` settings and guard hook, skill stubs, synthetic corpus generator, `validate.yml`, cloud environment setup script, Git LFS for `sources/`, **LLM provider layer** (`host`, `anthropic`, `openai_compatible`, `none`) with `pptt llm show/test`. | `pptt doctor` passes locally and in a cloud session; CI green; guard hook blocks a test read of `inbox/reference/`; `pptt llm test` passes against at least `host` and one OpenAI-compatible endpoint. |
 | **M1** | Single-deck extraction | Inheritance, geometry, placeholder layouts, **typography**, **image styling**, tokens. | IR validates for the corpus; font sizes match PowerPoint's effective sizes on a hand-checked sample. |
 | **M2** | HTML exporter + checks | HTML export, text fitting, image styles, fonts; `pptt check` with visual diff; `/template-check`. | SSIM ≥ 0.90 vs LibreOffice render on empty layouts; image-style test deck matches. |
 | **M3** | Pages site v1 | `pptt site build`, home/template/variant pages, downloads, `pages.yml`. | Merging a template to `main` publishes it on Pages within minutes. |
@@ -586,7 +586,7 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 **Risks**
 - *Text rendering differences* between PowerPoint and browsers. Mitigation: own wrapping with real metrics; overflow warnings.
 - *Public site and repo:* anything merged is public. Mitigation: sample content only on the site, commit guards, assets published only on approval.
-- *Retained decks are public* while they live in this repo, including anything hidden in them (notes, hidden slides, metadata). Mitigation: per-deck publish confirmation, metadata stripping, easy move to a private store later (history rewrite needed).
+- *Retained decks are public* while they live in this repo. Mitigation: per-deck publish confirmation, notes/comments/properties stripped by default, hidden slides flagged, easy move to a private store later (history rewrite needed).
 - *Font licensing:* brand fonts can't usually be published. Mitigation: fallbacks on the site, fonts installed locally.
 - *Weaker models* (if the LLM is switched) may label less well or fail JSON output. Mitigation: schema validation, retries, fallback to rules + user prompts, model recorded per template.
 - *Hook coverage:* Bash command matching can't catch every possible way of reading a file. Mitigation: `pptt`'s allow-list is the primary protection; the hook is a second line.
@@ -603,5 +603,7 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 - Reference-only colours, font families and font sizes are suggestions.
 - Scale: ~5 users, ~20 templates, 1–5 decks per template. Input: PowerPoint only.
 
+- Retained decks have document properties, speaker notes and comments stripped by default before commit.
+
 **Open questions**
-- None blocking. Worth deciding before M5: whether `pptt` should strip document properties and speaker notes from retained decks by default before they are committed.
+- None.

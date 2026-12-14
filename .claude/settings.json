@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./inbox/reference/**)",
+      "Edit(./inbox/reference/**)",
+      "Write(./inbox/reference/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_reference.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+# Decks waiting to be extracted: never committed (reference-only decks must never reach git).
+/inbox/
+# pptt working state (host LLM task queue, caches)
+/.pptt/
+# Filled slides from /template-fill
+/out/
+# Brand fonts: licensed, installed locally only
+/fonts/
+# Generated test corpus
+/tests/corpus/out/
+# Site build output
+/_site/
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/

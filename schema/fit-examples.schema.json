@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ppt-templater.local/schema/fit-examples.schema.json",
+  "title": "Content-fit training examples (profiles only, no text)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "template",
+    "examples"
+  ],
+  "properties": {
+    "template": {
+      "$ref": "#/$defs/id"
+    },
+    "examples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "variant",
+          "origin",
+          "profile"
+        ],
+        "properties": {
+          "variant": {
+            "$ref": "#/$defs/id"
+          },
+          "origin": {
+            "enum": [
+              "source",
+              "override"
+            ]
+          },
+          "source": {
+            "$ref": "#/$defs/id"
+          },
+          "profile": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maxDepth": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "wordsPerItem": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "titleWords": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "images": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageAspects": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "charts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tables": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "numbers": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    }
+  }
+}

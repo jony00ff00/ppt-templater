@@ -1,0 +1,5 @@
+# Retained decks are stored with Git LFS. The repository is public: so are these files.
+sources/**/*.pptx filter=lfs diff=lfs merge=lfs -text
+sources/**/*.ppt filter=lfs diff=lfs merge=lfs -text
+sources/**/*.potx filter=lfs diff=lfs merge=lfs -text
+sources/**/*.pptm filter=lfs diff=lfs merge=lfs -text

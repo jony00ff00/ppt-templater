@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ppt-templater.local/schema/sources.schema.json",
+  "title": "Template sources registry",
+  "description": "Provenance, retention and purge records. Never holds deck content.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "template",
+    "sources"
+  ],
+  "properties": {
+    "template": {
+      "$ref": "#/$defs/id"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/retained"
+          },
+          {
+            "$ref": "#/$defs/reference"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "llmRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "enum": [
+            "host",
+            "anthropic",
+            "openai_compatible",
+            "none"
+          ]
+        },
+        "model": {
+          "type": "string"
+        }
+      }
+    },
+    "retained": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "retention",
+        "filename",
+        "path",
+        "sha256",
+        "addedInVersion",
+        "stripped"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "retention": {
+          "const": "retained"
+        },
+        "filename": {
+          "type": "string",
+          "pattern": "^[^/\\\\]{1,200}$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^[^\\\\]{1,300}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "slides": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "addedInVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "stripped": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "notes",
+              "comments",
+              "properties"
+            ]
+          }
+        },
+        "hiddenSlides": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "llm": {
+          "$ref": "#/$defs/llmRecord"
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "retention",
+        "label",
+        "hmac",
+        "addedInVersion",
+        "status",
+        "purgedAt",
+        "fieldsKept"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "retention": {
+          "const": "reference_only"
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^reference deck #[0-9]+$"
+        },
+        "hmac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "slides": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "addedInVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "enum": [
+            "purged",
+            "failed_purged"
+          ]
+        },
+        "purgedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fieldsKept": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z.]+$"
+          }
+        },
+        "llm": {
+          "$ref": "#/$defs/llmRecord"
+        }
+      }
+    }
+  }
+}

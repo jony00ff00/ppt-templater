@@ -1,0 +1,377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ppt-templater.local/schema/reference-features.schema.json",
+  "title": "Reference-only deck features (allow-list)",
+  "description": "The only data a reference-only deck may contribute. No free-text strings except font family names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sourceId",
+    "slideSize",
+    "slides"
+  ],
+  "properties": {
+    "sourceId": {
+      "$ref": "#/$defs/id"
+    },
+    "slideSize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aspect"
+      ],
+      "properties": {
+        "aspect": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?:[0-9]+(\\.[0-9]+)?$"
+        }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/slideSummary"
+      }
+    },
+    "observed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "colors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observedColor"
+          }
+        },
+        "fonts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observedFont"
+          }
+        },
+        "sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observedSize"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "tokenRef": {
+      "type": "string",
+      "pattern": "^token:[a-zA-Z0-9_.-]+$"
+    },
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+    },
+    "color": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hexColor"
+        },
+        {
+          "$ref": "#/$defs/tokenRef"
+        }
+      ]
+    },
+    "box": {
+      "description": "[x, y, w, h] as fractions of the canvas",
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": -1,
+        "maximum": 2
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "role": {
+      "enum": [
+        "title",
+        "subtitle",
+        "body",
+        "image",
+        "chart",
+        "table",
+        "quote",
+        "caption",
+        "number",
+        "icon",
+        "footer",
+        "date",
+        "slide_number",
+        "logo",
+        "media",
+        "embedded",
+        "other"
+      ]
+    },
+    "purpose": {
+      "enum": [
+        "title",
+        "section",
+        "agenda",
+        "content",
+        "comparison",
+        "feature_grid",
+        "timeline",
+        "process",
+        "kpi",
+        "chart",
+        "table",
+        "quote",
+        "team",
+        "image_feature",
+        "closing",
+        "other"
+      ]
+    },
+    "range": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "lengthBucket": {
+      "enum": [
+        "0",
+        "1-10",
+        "11-30",
+        "31-60",
+        "61-120",
+        "121-250",
+        "251+"
+      ]
+    },
+    "slotSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "box"
+      ],
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/role"
+        },
+        "box": {
+          "$ref": "#/$defs/box"
+        },
+        "placeholder": {
+          "enum": [
+            "title",
+            "ctrTitle",
+            "subTitle",
+            "body",
+            "obj",
+            "pic",
+            "chart",
+            "tbl",
+            "dgm",
+            "media",
+            "clipArt",
+            "dt",
+            "ftr",
+            "sldNum",
+            "none"
+          ]
+        },
+        "chars": {
+          "$ref": "#/$defs/lengthBucket"
+        },
+        "words": {
+          "$ref": "#/$defs/lengthBucket"
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "paragraphs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "listDepth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "fontSizePt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "relativeSize": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "imageAspect": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "imageStyle": {
+          "$ref": "#/$defs/id"
+        },
+        "chartType": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9]{1,40}$"
+        },
+        "series": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tableShape": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "slideSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "slots"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "layoutRef": {
+          "$ref": "#/$defs/id"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/slotSummary"
+          }
+        },
+        "decorations": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "clusterSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clusterId",
+        "slides",
+        "slots"
+      ],
+      "properties": {
+        "clusterId": {
+          "$ref": "#/$defs/id"
+        },
+        "slides": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/slotSummary"
+          }
+        },
+        "candidatePurposes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/purpose"
+          }
+        }
+      }
+    },
+    "observedColor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "roles",
+        "count"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "observedFont": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "roles",
+        "count"
+      ],
+      "properties": {
+        "family": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9 _.+-]{1,64}$"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "observedSize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "pt",
+        "count"
+      ],
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/id"
+        },
+        "pt": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

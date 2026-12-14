@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ppt-templater.local/schema/suggestions.schema.json",
+  "title": "Suggestions from reference-only decks",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "template",
+    "suggestions"
+  ],
+  "properties": {
+    "template": {
+      "$ref": "#/$defs/id"
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "source",
+          "count",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "color",
+              "fontFamily",
+              "fontSize"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9 _.+-]{1,64}$"
+              },
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            ]
+          },
+          "step": {
+            "$ref": "#/$defs/id"
+          },
+          "current": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^reference deck #[0-9]+$"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "added",
+              "alternate",
+              "mapped",
+              "step_updated",
+              "dismissed"
+            ]
+          },
+          "mappedTo": {
+            "type": "string",
+            "pattern": "^token:[a-zA-Z0-9_.-]+$"
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    }
+  }
+}
