@@ -820,6 +820,7 @@ def build_ir_many(decks: list[tuple[Deck, str]], template_id: str, name: str, as
     With `extras` (a dict), also fills in what checks need and the IR does not keep:
     extras["bases"][layout id] = the layout's own background and decorations as a variant;
     extras["slides"] = [(slide index, layout id, variant id, hidden, {slot id: ShapeInfo})] (first deck);
+    extras["examples"] = [(source id, slide index, variant id, hidden, {slot id: ShapeInfo})] (every deck);
     extras["warnings"] = differences between decks worth telling the user about.
     """
     first = decks[0][0]
@@ -850,10 +851,11 @@ def build_ir_many(decks: list[tuple[Deck, str]], template_id: str, name: str, as
             if extras is None:
                 continue
             for srec in slides:
-                if srec.source != first_source:
-                    continue
                 shapes = {v["elements"][i]["id"]: e.info for i, e in enumerate(srec.elements)
                           if v["elements"][i]["kind"] == "slot" and e.info is not None}
+                extras.setdefault("examples", []).append((srec.source, srec.index, v["id"], srec.hidden, shapes))
+                if srec.source != first_source:
+                    continue
                 extras.setdefault("slides", []).append((srec.index, layout["id"], v["id"], srec.hidden, shapes))
         if extras is not None:
             extras.setdefault("bases", {})[layout["id"]] = base

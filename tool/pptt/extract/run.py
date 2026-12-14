@@ -61,6 +61,7 @@ class Outcome:
     pending_layouts: list[str] = field(default_factory=list)
     stripped: list[str] = field(default_factory=list)
     llm_used: dict | None = None
+    fit: str = ""
     decks: list[str] = field(default_factory=list)          # retained deck file names
     references: list[str] = field(default_factory=list)     # "reference deck #n" labels
     reference_matched: int = 0       # reference slides that matched an existing variant
@@ -229,7 +230,7 @@ def extract_new(cfg: Config, name: str, deck_names: list[str] | str | None = Non
         duplicates += ["a reference deck (same as another)" for _ in skipped]
 
         try:
-            ir, blobs, waiting, out = _build(cfg, slug, name, loaded, refs, provider)
+            ir, blobs, waiting, out, fit_slides = _build(cfg, slug, name, loaded, refs, provider)
         except DeckMismatch as e:
             if ref_paths:
                 _destroy_references(cfg, ref_paths, "failed_purged")
@@ -288,6 +289,11 @@ def extract_new(cfg: Config, name: str, deck_names: list[str] | str | None = Non
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(item[2], dest)
                 out.files.append(dest)
+            from pptt.fit.run import source_examples, train, write_examples
+            out.files.append(write_examples(root, folder, source_examples(ir, *fit_slides)))
+            rep = train(root)
+            out.files += [p for p in rep.files if p.is_file()]
+            out.fit = rep.per_template.get(slug, "")
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             shutil.rmtree(root / cfg.sources_path / slug, ignore_errors=True)
@@ -314,6 +320,7 @@ def _build(cfg: Config, slug: str, name: str, loaded: list, refs: list, provider
         aspect = refs[0][4]["slideSize"]["aspect"]
         ir, blobs, waiting = neutral_ir(slug, name, aspect, cfg.canvas_base_width_px), {}, []
     matched = created = 0
+    ref_examples: list = []
     if refs:
         for sid, label, h, slides, feats in refs:
             if feats["slideSize"]["aspect"] != ir["canvas"]["aspect"]:
@@ -322,7 +329,9 @@ def _build(cfg: Config, slug: str, name: str, loaded: list, refs: list, provider
         ref_ask, ref_used = labeller(cfg, provider, Origin.REFERENCE)
         shim = SimpleNamespace(canvas=SimpleNamespace(aspect=ir["canvas"]["aspect"]))
         for sid, label, h, slides, feats in refs:
-            new_layouts, m, c = add_reference(ir, feats, label)
+            got: list = []
+            new_layouts, m, c = add_reference(ir, feats, label, got)
+            ref_examples += [(sid, v, slots, hidden) for v, slots, hidden in got]
             matched, created = matched + m, created + c
             waiting += label_layouts(new_layouts, shim, ref_ask)
             waiting += name_variants(new_layouts, shim, namer(cfg, provider, Origin.REFERENCE))
@@ -341,7 +350,7 @@ def _build(cfg: Config, slug: str, name: str, loaded: list, refs: list, provider
                   llm_used=used or None, decks=[item[0].name for item in loaded],
                   references=[r[1] for r in refs], reference_matched=matched, reference_new=created,
                   warnings=extras.get("warnings", []))
-    return ir, blobs, waiting, out
+    return ir, blobs, waiting, out, (extras.get("examples", []), ref_examples)
 
 
 def changelog(ir: dict, sources: list[dict], out: Outcome) -> str:

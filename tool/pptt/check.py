@@ -38,6 +38,7 @@ class Result:
     previews: dict[str, float | None] = field(default_factory=dict)       # path -> ssim (None = new)
     empty_layouts: dict[str, float] = field(default_factory=dict)
     slides: list[dict] = field(default_factory=list)
+    fit: dict = field(default_factory=dict)
     out_dir: Path | None = None
 
     @property
@@ -94,9 +95,15 @@ def check_template(root: Path, slug: str, *, update_previews: bool = False, fide
         if p.exists():
             for err in schemas.errors(repo.schema_dir(root), schema, json.loads(p.read_text())):
                 res.errors.append(f"{name}: {err}")
+    for name in ("examples.json", "overrides.json"):
+        p = folder / "fit" / name
+        if p.exists():
+            for err in schemas.errors(repo.schema_dir(root), "fit-examples", json.loads(p.read_text())):
+                res.errors.append(f"fit/{name}: {err}")
     if res.errors:
         return res
     _sources_integrity(root, folder, res)
+    _fit(root, slug, res)
 
     try:
         rendered = render_all(ir, out, folder / "assets")
@@ -139,6 +146,25 @@ def check_template(root: Path, slug: str, *, update_previews: bool = False, fide
         _fidelity(root, folder, ir, res, out, browser)
     (out / "report.md").write_text(report_markdown(res), encoding="utf-8")
     return res
+
+
+FIT_MIN = 0.80
+NO_OVERFLOW_MIN = 0.95
+
+
+def _fit(root: Path, slug: str, res: Result) -> None:
+    """Held-out evaluation of variant choices (PLAN section 8); a warning below the targets."""
+    from pptt.fit.run import evaluate
+    rep = evaluate(root, slug)
+    if not rep.total:
+        return
+    res.fit = {"examples": rep.total, "accuracy": round(rep.accuracy, 3), "matchRate": round(rep.match_rate, 3),
+               "noOverflowRate": round(rep.no_overflow_rate, 3)}
+    if rep.match_rate < FIT_MIN:
+        res.warnings.append(f"content fit: only {rep.match_rate:.0%} of {rep.total} held-out slides got their own "
+                            f"(or an interchangeable) variant; `pptt fit eval {slug}` lists them")
+    if rep.no_overflow_rate < NO_OVERFLOW_MIN:
+        res.warnings.append(f"content fit: {1 - rep.no_overflow_rate:.0%} of held-out slides overflow their slots")
 
 
 def _sources_integrity(root: Path, folder: Path, res: Result) -> None:
@@ -286,6 +312,11 @@ def report_markdown(res: Result) -> str:
     for title, items in (("Errors", res.errors), ("Warnings", res.warnings), ("Notes", res.notes)):
         if items:
             lines += [f"## {title}", ""] + [f"- {x}" for x in items] + [""]
+    if res.fit:
+        f = res.fit
+        lines += ["## Content fit (held-out slides)", "",
+                  f"- {f['examples']} slides: same variant {f['accuracy']:.0%}, same or interchangeable "
+                  f"{f['matchRate']:.0%}, no overflow {f['noOverflowRate']:.0%}", ""]
     if res.empty_layouts:
         lines += ["## Empty layouts vs LibreOffice", "", "| Layout | SSIM |", "|---|---|"]
         lines += [f"| {k} | {v:.3f} |" for k, v in res.empty_layouts.items()] + [""]

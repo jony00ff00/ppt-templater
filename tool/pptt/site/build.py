@@ -154,22 +154,35 @@ def slot_spec(ir: dict, variant: dict) -> list[dict]:
 
 
 def envelope_text(variant: dict) -> str:
+    """What a variant holds: its slots, and (from its own slides) how much text they carried."""
     env = variant.get("envelope") or {}
     slots = [e for e in variant["elements"] if e["kind"] == "slot" and not e.get("optional")]
     text = [e for e in slots if "text" in e and e["role"] != "image"]
     images = [e for e in slots if e["role"] == "image" or "image" in e]
     other = [e for e in slots if e not in text and e not in images]
+
+    def rng(key: str) -> str | None:
+        v = env.get(key)
+        if not v or not v[1]:
+            return None
+        lo, hi = int(round(v[0])), int(round(v[1]))
+        return f"{lo}" if lo == hi else f"{lo}–{hi}"
+
     bits = []
-    if env.get("items"):
-        lo, hi = env["items"] if isinstance(env["items"], list) else (env["items"], env["items"])
-        bits.append(f"{lo}–{hi} items" if lo != hi else f"{lo} items")
     if text:
         bits.append(f"{len(text)} text slot{'s' * (len(text) != 1)}")
     if images:
         bits.append(f"{len(images)} image{'s' * (len(images) != 1)}")
     for e in other:
         bits.append(f"1 {e['role']}")
-    return ", ".join(bits) or "no content slots"
+    seen = []
+    if rng("itemsPerBlock"):
+        words = rng("wordsPerItem")
+        seen.append(f"{rng('itemsPerBlock')} items per text block" + (f" of {words} words" if words else ""))
+    if rng("numbers"):
+        seen.append(f"{rng('numbers')} figures")
+    out = ", ".join(bits) or "no content slots"
+    return out + (f"; its slides held {', '.join(seen)}" if seen else "")
 
 
 def _image_styles_variant(ir: dict) -> dict | None:

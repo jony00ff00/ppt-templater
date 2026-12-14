@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ppt-templater.local/schema/fit-examples.schema.json",
   "title": "Content-fit training examples (profiles only, no text)",
+  "description": "One profile per source slide, or per choice a user corrected. A profile holds counts only: words, items, list levels, image aspect ratios, chart series and table shapes.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,55 +36,12 @@
           "source": {
             "$ref": "#/$defs/id"
           },
+          "slide": {
+            "type": "integer",
+            "minimum": 1
+          },
           "profile": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "items": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "maxDepth": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "wordsPerItem": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "minimum": 0
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "titleWords": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "images": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "imageAspects": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "exclusiveMinimum": 0
-                }
-              },
-              "charts": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "tables": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "numbers": {
-                "type": "integer",
-                "minimum": 0
-              }
-            }
+            "$ref": "#/$defs/profile"
           }
         }
       }
@@ -93,6 +51,106 @@
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/count"
+        },
+        "subtitle": {
+          "$ref": "#/$defs/count"
+        },
+        "quote": {
+          "$ref": "#/$defs/count"
+        },
+        "caption": {
+          "$ref": "#/$defs/count"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "heading": {
+                "$ref": "#/$defs/count"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "$ref": "#/$defs/count"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          }
+        },
+        "numbers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "label"
+            ],
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/count"
+              },
+              "label": {
+                "$ref": "#/$defs/count"
+              }
+            }
+          }
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "charts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/count"
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/count"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
     }
   }
 }

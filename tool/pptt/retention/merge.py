@@ -106,8 +106,23 @@ def _slot_sig(elements: list[dict]) -> tuple:
                  for e in elements if e["kind"] == "slot" and not e.get("optional"))
 
 
-def add_reference(ir: dict, features: dict, label: str) -> tuple[list[dict], int, int]:
-    """Merge one reference deck's features into `ir`. Returns (new layouts, matched slides, new variants)."""
+def _slot_map(variant: dict, slide: dict) -> dict[str, dict]:
+    """The reference slide's slot features keyed by the variant's slot ids (matched by role and box)."""
+    out: dict[str, dict] = {}
+    for s in slide["slots"]:
+        for e in variant["elements"]:
+            if e["kind"] == "slot" and e["id"] not in out and e["role"] == s["role"] \
+                    and keys_match(tuple(round(v, BOX_ROUND) for v in e["box"]), tuple(round(v, BOX_ROUND) for v in s["box"])):
+                out[e["id"]] = s
+                break
+    return out
+
+
+def add_reference(ir: dict, features: dict, label: str, examples: list | None = None) -> tuple[list[dict], int, int]:
+    """Merge one reference deck's features into `ir`. Returns (new layouts, matched slides, new variants).
+
+    With `examples` (a list), appends (variant, {slot id: slot features}, hidden) for each slide, so
+    content-fit profiles can be made once the variants have their final ids."""
     sid = features["sourceId"]
     styles = _role_styles(ir)
     groups: list[tuple[str, tuple, list[dict]]] = []      # (layoutRef, slot signature, slides)
@@ -139,6 +154,8 @@ def add_reference(ir: dict, features: dict, label: str) -> tuple[list[dict], int
             hit["evidence"] = hit.get("evidence", 0) + len(slides)
             hit["sources"] = list(dict.fromkeys([*hit.get("sources", []), sid]))
             matched += len(slides)
+            if examples is not None:
+                examples += [(hit, _slot_map(hit, sl), bool(sl.get("hidden"))) for sl in slides]
             continue
         first = slides[0]
         elements = []
@@ -179,4 +196,6 @@ def add_reference(ir: dict, features: dict, label: str) -> tuple[list[dict], int
         layout["variants"].append(variant)
         made.add(id(variant))
         created += 1
+        if examples is not None:
+            examples += [(variant, _slot_map(variant, sl), bool(sl.get("hidden"))) for sl in slides]
     return list(new_layouts.values()), matched, created

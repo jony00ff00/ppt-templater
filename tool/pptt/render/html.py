@@ -57,8 +57,10 @@ BASE_CSS = """
 FIT_JS = """
 (function(){
   function fit(el){
-    var min=parseFloat(el.dataset.minScale||'0.25'),s=1;el.style.setProperty('--fs',1);
+    var min=parseFloat(el.dataset.minScale||'0.25'),s=1,j=el.style.justifyContent;el.style.setProperty('--fs',1);
+    el.style.justifyContent='flex-start';  /* text pushed above the box would not count in scrollHeight */
     while(el.scrollHeight>el.clientHeight+1&&s>min){s=Math.max(min,s-0.025);el.style.setProperty('--fs',s);}
+    el.style.justifyContent=j;
   }
   function all(){document.querySelectorAll('[data-fit="shrink"]').forEach(fit);}
   if(document.fonts&&document.fonts.ready){document.fonts.ready.then(all);}else{window.addEventListener('load',all);}

@@ -5,10 +5,44 @@ description: Fill a template with new content and render slides as HTML and SVG.
 
 # /template-fill <slug>
 
-*(M6)* Take the user's content, structure it (`structure_content` task), let `pptt fit` choose a
-variant for each slide, and render to `out/` as HTML and SVG. Explain each choice and the best
-alternative. If the user overrides a choice, record it with `pptt fit override` (profile only, no
-text) and offer a small PR so the next retrain learns from it.
+Turn the user's material into slides from a template. You structure the content; `pptt` chooses
+the variant for each slide (so choices are reproducible) and renders them.
+
+1. `pptt summary <slug>` to see the template's layouts and variants.
+2. Structure the user's material (pasted text, a document, an outline) into a JSON outline and
+   write it to a scratch file, e.g. `out/fill/<slug>.outline.json`. One object per slide:
+
+   ```json
+   {"slides": [
+     {"title": "Quarterly review", "subtitle": "Operations, March 2026"},
+     {"title": "What we delivered", "points": ["Migrated billing", ["nested point"], "Hired two engineers"]},
+     {"title": "Options", "blocks": [{"heading": "Build", "points": ["Full control"]},
+                                     {"heading": "Buy", "points": ["Fast"]}]},
+     {"title": "By the numbers", "numbers": [{"value": "42%", "label": "growth"}]},
+     {"title": "Our office", "images": [{"src": "photo.jpg"}], "text": "A paragraph."},
+     {"title": "Revenue", "chart": {"type": "bar", "labels": ["N", "S"], "series": [{"name": "2025", "values": [4, 6]}]}},
+     {"title": "Plan", "table": [["Step", "Owner"], ["Design", "Ana"]]},
+     {"quote": "…", "caption": "…"}
+   ]}
+   ```
+
+   Keep the user's wording; split long material into slides of a sensible size rather than
+   cramming. Use `blocks` for parallel groups (columns, options, before/after), `points` for one
+   list, `text` for prose. Image paths are relative to the outline file. Optional per slide:
+   `"purpose"` (a layout purpose hint, e.g. `comparison`) and `"variant"` (force a variant).
+3. `pptt fill <slug> <outline>` renders every slide to `out/fill/<slug>/` (git-ignored):
+   `index.html` shows the deck, `slide-NN.html` one slide each, `report.json` the choices.
+   `pptt fit choose <slug> <outline>` shows the choices without rendering.
+4. Tell the user which variant each slide got and why (the printed reasons: how many example
+   slides it matches, what was left empty or shrunk), and the next-best alternative. Offer to show
+   a slide in another variant: set `"variant"` on that slide and run `pptt fill` again.
+5. If the user prefers another variant, record it with
+   `pptt fit override <slug> <outline> --slide <n> --variant <id>` (it stores the slide's profile
+   only: counts, no text), then `pptt fit train`. Offer to commit `templates/<slug>/fit/` and
+   `fit/shared/model.json` on a branch `template/<slug>/fit-overrides` and open a small PR, so the
+   next choices learn from it.
+
+Never commit `out/` or the outline: they hold the user's content.
 
 ## Rules that always apply
 

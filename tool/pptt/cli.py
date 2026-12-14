@@ -237,6 +237,10 @@ def cmd_check(args) -> int:
             if scores:
                 print(f"     slides vs LibreOffice: {len(r.slides)}, median SSIM {sorted(scores)[len(scores) // 2]:.3f}, "
                       f"lowest {min(scores):.3f}")
+        if r.fit:
+            f = r.fit
+            print(f"     content fit on {f['examples']} held-out slides: same variant {f['accuracy']:.0%}, "
+                  f"same or interchangeable {f['matchRate']:.0%}, no overflow {f['noOverflowRate']:.0%}")
         for e in r.errors:
             print(f"     error: {e}")
         for w in r.warnings:
@@ -321,6 +325,91 @@ def cmd_llm_answer(args) -> int:
         print("Answer does not match the task's schema:\n  " + "\n  ".join(errs), file=sys.stderr)
         return EXIT_FAIL
     print(f"Stored answer for {args.id}.")
+    return EXIT_OK
+
+
+def cmd_fit(args) -> int:
+    from pptt.fit.fill import read_outline
+    from pptt.fit.run import FitError, add_override, choose_for, evaluate, train
+    root = repo.find_root()
+    try:
+        if args.fit_cmd == "train":
+            rep = train(root)
+            print(f"Shared model trained on {rep.examples} examples from {rep.templates} template(s).")
+            for slug, note in sorted(rep.per_template.items()):
+                print(f"  {slug}: {note}")
+            changed = {k: v for k, v in rep.weights.items() if abs(v - _prior(k)) >= 0.05}
+            if changed:
+                print("Weights that moved from the prior: "
+                      + ", ".join(f"{k} {_prior(k):+.2f} → {v:+.2f}" for k, v in sorted(changed.items())))
+            return EXIT_OK
+        if args.fit_cmd == "eval":
+            rep = evaluate(root, args.slug)
+            if args.json:
+                print(json.dumps({"template": rep.slug, "examples": rep.total, "folds": rep.folds,
+                                  "accuracy": round(rep.accuracy, 4), "matchRate": round(rep.match_rate, 4),
+                                  "noOverflowRate": round(rep.no_overflow_rate, 4), "misses": rep.misses}, indent=2))
+                return EXIT_OK
+            if not rep.total:
+                print(f"{args.slug}: no examples to evaluate.")
+                return EXIT_OK
+            print(f"{args.slug}: {rep.total} held-out slides ({'leave-one-out' if rep.folds == rep.total else f'{rep.folds} folds'}).")
+            print(f"  same variant:                {rep.correct}/{rep.total} ({rep.accuracy:.0%})")
+            print(f"  same or interchangeable:     {rep.interchangeable}/{rep.total} ({rep.match_rate:.0%})"
+                  "   (interchangeable = same slots, differs only in design)")
+            print(f"  no overflow:                 {rep.no_overflow}/{rep.total} ({rep.no_overflow_rate:.0%})")
+            for m in rep.misses:
+                if not m["interchangeable"]:
+                    print(f"  {m['source']} slide {m['slide']}: chose {m['chosen']}, the deck used {m['expected']}")
+            return EXIT_OK
+        if args.fit_cmd == "choose":
+            tf, stats, chosen = choose_for(root, args.slug, read_outline(Path(args.outline)))
+            rows = []
+            for n, (content, ch) in enumerate(chosen, start=1):
+                rows.append({"slide": n, "variant": ch.variant, "score": ch.utility, "reasons": ch.reasons(stats),
+                             "alternatives": [{"variant": v, "score": u} for v, u in ch.alternatives]})
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                for r in rows:
+                    alts = ", ".join(a["variant"] for a in r["alternatives"])
+                    print(f"{r['slide']:>3}  {r['variant']}  ({'; '.join(r['reasons'])})" + (f"\n     next: {alts}" if alts else ""))
+            return EXIT_OK
+        if args.fit_cmd == "override":
+            slides = read_outline(Path(args.outline))
+            if not 1 <= args.slide <= len(slides):
+                print(f"--slide must be between 1 and {len(slides)}.", file=sys.stderr)
+                return EXIT_USAGE
+            p = add_override(root, args.slug, slides[args.slide - 1], args.variant)
+            print(f"Recorded in {p.relative_to(root)} (the slide's profile only, no text). "
+                  "Run `pptt fit train` and commit both on a branch so the next choices learn from it.")
+            return EXIT_OK
+    except FitError as e:
+        print(e, file=sys.stderr)
+        return EXIT_FAIL
+    return EXIT_USAGE
+
+
+def _prior(k: str) -> float:
+    from pptt.fit.score import PRIOR
+    return PRIOR[k]
+
+
+def cmd_fill(args) -> int:
+    from pptt.fit.fill import fill
+    from pptt.fit.run import FitError
+    root = repo.find_root()
+    try:
+        res = fill(root, args.slug, Path(args.outline), Path(args.out) if args.out else None)
+    except FitError as e:
+        print(e, file=sys.stderr)
+        return EXIT_FAIL
+    for r in res.slides:
+        alt = r["alternatives"][0]["variant"] if r["alternatives"] else None
+        print(f"{r['slide']:>3}  {r['variantName']}  [{r['variant']}]" + ("  (forced)" if r["forced"] else ""))
+        print(f"     {'; '.join(r['reasons'])}" + (f"; next best: {alt}" if alt else ""))
+    rel = res.folder.relative_to(root) if res.folder.is_relative_to(root) else res.folder
+    print(f"Wrote {len(res.slides)} slide(s) to {rel}/ (index.html shows them all; report.json has the choices).")
     return EXIT_OK
 
 
@@ -436,6 +525,32 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--to", metavar="TOKEN", help="for map: the token, e.g. token:color.accent1")
     x.add_argument("--name", help="for add: the new token's name")
     x.set_defaults(func=cmd_suggestions)
+
+    s = sub.add_parser("fit", help="content-fit models: train, evaluate, choose variants, record overrides")
+    fsub = s.add_subparsers(dest="fit_cmd", required=True)
+    x = fsub.add_parser("train", help="retrain the shared model and per-template biases; update envelopes")
+    x.set_defaults(func=cmd_fit)
+    x = fsub.add_parser("eval", help="held-out evaluation of a template's variant choices")
+    x.add_argument("slug")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_fit)
+    x = fsub.add_parser("choose", help="the variant each slide of an outline would get, with reasons")
+    x.add_argument("slug")
+    x.add_argument("outline", help="JSON outline: {\"slides\": [...]}")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_fit)
+    x = fsub.add_parser("override", help="record that a slide should use another variant (profile only)")
+    x.add_argument("slug")
+    x.add_argument("outline")
+    x.add_argument("--slide", type=int, required=True, help="1-based slide number in the outline")
+    x.add_argument("--variant", required=True)
+    x.set_defaults(func=cmd_fit)
+
+    s = sub.add_parser("fill", help="fill a template with an outline and render the slides to out/")
+    s.add_argument("slug")
+    s.add_argument("outline", help="JSON outline: {\"slides\": [...]}")
+    s.add_argument("--out", help="output folder (default out/fill/<slug>)")
+    s.set_defaults(func=cmd_fill)
     return p
 
 
