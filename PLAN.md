@@ -7,7 +7,9 @@ Turn PowerPoint decks into reusable templates, published as **static HTML** (fir
 | **A** | **Extractor** | A Python command-line tool (`pptt`) plus Claude Code skills and hooks, kept in this repo. Team members run it from Claude Code (desktop, CLI or a cloud session) to extract, check, curate and fill templates. Output is committed to the repo through pull requests. | The team (~5 people) |
 | **B** | **Template site** | A static site on **GitHub Pages**, built by GitHub Actions from the `templates/` folder on every merge to `main`. Browse templates, preview layouts, copy HTML, download HTML/SVG/token packs. | Anyone with the link |
 
-The repository is the single source of truth: templates are files, versions are git tags, review is a pull request, and the activity log is git history. No server, database or self-hosted model to run.
+The repository is the single source of truth: templates, retained source decks, versions (git tags), review (pull requests) and the activity log (git history). No server or database to run.
+
+> **The repository is public.** As decided for now, retained decks are stored in this repo (`sources/`, Git LFS), so **anyone can download them and read their content**. Only add decks as *retained* if they are fine to publish. Moving them later to a private store is one setting (`sources.path` in `pptt.toml`) plus a history clean-up (section 9.2).
 
 **Requirements carried over**
 
@@ -25,11 +27,12 @@ The repository is the single source of truth: templates are files, versions are 
 | Before | Now |
 |---|---|
 | Web app + API + Postgres + worker | `pptt` CLI run by Claude Code; state is files in git |
-| Self-hosted LLM (vLLM) | Claude, in Claude Code, does the judgement work (labels, names, review, structuring content). See 3.4 for what it is allowed to see. |
+| Self-hosted LLM (vLLM) | The LLM is **configurable** (3.6). Default: Claude, driving the tool in Claude Code. Alternatives: any Claude model by API, any OpenAI-compatible endpoint (including self-hosted vLLM/Ollama), or none. |
 | Proposed/published versions in a database | Pull request = proposed version; merge = published; git tag = version |
 | Activity log table, name tags | Git history and PR comments, with git authors |
 | Team UI for browsing and preview | GitHub Pages site |
-| Retained originals in server storage | Outside this public repo (section 9.2) |
+| Retained originals in server storage | `sources/` in this repo, via Git LFS (section 9.2) |
+| Reference-only decks processed anywhere | Reference-only decks are processed **only in Claude Code cloud sessions** (3.3) |
 
 ---
 
@@ -40,12 +43,13 @@ The repository is the single source of truth: templates are files, versions are 
 | **Template** | A versioned design system: theme tokens + layouts and their variants + content-fit data. Lives in `templates/<slug>/`. |
 | **Source deck** | A `.pptx`/`.ppt`/`.potx` used to build a template. Has a retention mode. |
 | **Inbox** | The git-ignored folder where decks are dropped before extraction: `inbox/retain/` and `inbox/reference/`. |
-| **Retention mode** | `retained`: original kept in the private sources store, content usable. `reference_only`: only allow-listed, content-free features are written; the original is deleted from the inbox after extraction. |
+| **Retention mode** | `retained`: original kept in `sources/` (public, see above), content usable. `reference_only`: only allow-listed, content-free features are written; the original is deleted from the inbox after extraction. |
 | **Theme tokens** | Colours, fonts, type scale, spacing, line/fill/effect styles, image styles. |
 | **Layout / variant** | A slide purpose (*comparison*) and its concrete arrangements (*2 columns*, *3 columns*, *table*). |
 | **Slot** | A fillable region with a role, styling and constraints. |
 | **Content profile** | Content-free description of content: counts, lengths, list depth, images and their aspect ratios. |
 | **Suggestion** | A colour, font family or font size noted from a reference-only deck, awaiting a team decision. |
+| **LLM provider** | The model `pptt` uses for judgement tasks: the host agent (Claude Code), an API, or none (3.6). |
 | **Template IR** | The renderer-neutral JSON description of a template. Exporters and the site read only this. |
 
 ---
@@ -62,7 +66,7 @@ The repository is the single source of truth: templates are files, versions are 
  │        pptt extract  ── deterministic Python: parse, tokens, geometry,     │
  │                 │        clustering, profiles; allow-list for reference    │
  │                 ▼                                                          │
- │        templates/<slug>/…   ◄── Claude: purpose labels, names, curation,   │
+ │        templates/<slug>/…   ◄── LLM: purpose labels, names, curation,      │
  │                 │                suggestion walkthrough, visual review     │
  │                 ▼                                                          │
  │        pptt check  ── schema, privacy guards, render HTML/SVG, visual diff │
@@ -75,12 +79,13 @@ The repository is the single source of truth: templates are files, versions are 
                    ▼
               pages.yml: pptt site build ──► GitHub Pages (public site)
 
- Retained originals ──► private sources store (separate private repo or shared drive), never this repo
+ Retained originals ──► sources/ in this repo (Git LFS; public)
+ Reference-only decks ──► only ever inside a Claude Code cloud session container
 ```
 
 **Division of labour**
 
-| `pptt` (deterministic Python) | Claude (in Claude Code) |
+| `pptt` (deterministic Python) | LLM (Claude in Claude Code by default; configurable, 3.6) |
 |---|---|
 | Parsing, inheritance resolution, typography and image-style capture | Labelling slide purpose where rules can't decide |
 | Geometry, clustering into layouts and variants | Naming layouts and variants; explaining clusters to the user |
@@ -90,7 +95,7 @@ The repository is the single source of truth: templates are files, versions are 
 | Visual diff metrics | Turning unstructured text into structured content for filling |
 | | Writing commit messages, PR descriptions and changelog entries |
 
-Claude never invents geometry or styling; every number in a template comes from `pptt`.
+The LLM never invents geometry or styling; every number in a template comes from `pptt`.
 
 ---
 
@@ -100,10 +105,10 @@ Claude never invents geometry or styling; every number in a template comes from 
 
 - `tool/` — the `pptt` Python package (installable with `pip install -e tool/` or `uv`).
 - `.claude/skills/` — one skill per workflow (3.2). Each tells Claude which `pptt` commands to run, what to ask the user, and what it may and may not read.
-- `.claude/settings.json` — permission rules (deny reads of `inbox/reference/**` and the sources store) and hook registration.
-- `.claude/hooks/guard_reference.py` — a `PreToolUse` hook that blocks any Read/Grep/Glob/Bash call touching `inbox/reference/` or the sources store, except the exact `pptt extract` / `pptt purge` invocations.
-- `pptt.toml` — repo config: default retention mode, sources store location, whether Claude may see retained-deck text (3.4), canvas defaults.
-- `.githooks/pre-commit` — installed by `pptt init`; refuses commits containing Office files, anything under `inbox/`, or reference features that fail the allow-list schema.
+- `.claude/settings.json` — permission rules (deny reads of `inbox/reference/**`) and hook registration.
+- `.claude/hooks/guard_reference.py` — a `PreToolUse` hook that blocks any Read/Grep/Glob/Bash call touching `inbox/reference/`, except the exact `pptt extract` / `pptt purge` invocations.
+- `pptt.toml` — repo config: default retention mode, sources path, LLM provider and model (3.6), what the LLM may read (3.4), cloud-only rule for reference decks (3.3), canvas defaults. Holds **no secrets**: API keys are read from environment variables.
+- `.githooks/pre-commit` — installed by `pptt init`; refuses Office files anywhere except LFS-tracked files in `sources/` that are registered as retained, anything under `inbox/`, and reference features that fail the allow-list schema.
 
 ### 3.2 Workflows (Claude Code skills)
 
@@ -121,21 +126,23 @@ Every skill also works as plain CLI (`pptt extract`, `pptt check`, …) for anyo
 
 ### 3.3 Where it runs
 
-- **Claude Code on a team member's computer:** decks are copied into `inbox/`. Requires Python 3.12, LibreOffice (for `.ppt` conversion and reference renders) and Chromium (Playwright) for screenshots; `pptt doctor` checks these.
-- **Claude Code cloud sessions:** decks are uploaded into the session and moved into the inbox. A cloud environment setup script installs LibreOffice and the Python dependencies (Chromium and Playwright are already present). Containers are discarded after the session, which suits reference-only decks; everything worth keeping is committed and pushed.
+- **Claude Code cloud sessions (required for reference-only decks):** decks are uploaded into the session and moved into the inbox. A cloud environment setup script installs LibreOffice and the Python dependencies (Chromium and Playwright are already present). The container is discarded after the session, so a reference-only deck leaves nothing behind; everything worth keeping is committed and pushed.
+- **Claude Code on a team member's computer:** allowed for **retained** decks and all other work (curation, checks, filling, suggestions). Requires Python 3.12, LibreOffice and Chromium (Playwright); `pptt doctor` checks these.
+- **Enforcement:** `pptt extract` refuses any reference-only deck unless it is running in a Claude Code cloud session (detected from the `CLAUDE_CODE_REMOTE=true` environment variable those sessions set). The rule is `reference_only.require_cloud = true` in `pptt.toml`; turning it off is a reviewed change to a committed file, not a command-line flag. The skills also tell the user, before they upload, to switch to a cloud session for reference decks.
+- **Network:** with the default LLM (Claude Code itself) no extra network access is needed. With an API provider (3.6), the cloud environment must allow that provider's host and hold its key as an environment secret.
 
-### 3.4 Claude as the model, and what it may see
+### 3.4 What the LLM may see
 
-Claude replaces the self-hosted LLM. That means anything Claude reads is sent to Anthropic's API, so the tool controls what reaches it:
+Whatever the LLM reads leaves the machine (to Anthropic, or to whichever provider is configured in 3.6, unless that is self-hosted). The tool controls what reaches it, the same way for every provider:
 
-| Material | Claude sees |
+| Material | The LLM sees |
 |---|---|
-| Reference-only decks | **Only** the content-free summary `pptt` prints: slot roles, normalised boxes, counts, length buckets, image aspect ratios, style references. Never the file, text, images, renders or metadata. Enforced by the hook and permission rules (3.1), and by `pptt` printing only allow-listed fields. |
-| Retained decks | Structure summaries always. Slide text, rendered slide images and notes **only if** `pptt.toml` sets `claude_reads_retained_content = true` (default **false**). With it off, visual review uses wireframes and template renders only. |
-| Templates in `templates/` | Everything (it is already public on the site). |
+| Reference-only decks | **Only** the content-free summary `pptt` produces: slot roles, normalised boxes, counts, length buckets, image aspect ratios, style references. Never the file, text, images, renders or metadata. Not configurable. Enforced by `pptt` building every LLM request for these decks from allow-listed fields only, and, in Claude Code, by the hook and permission rules (3.1). |
+| Retained decks | Structure summaries, slide text, notes and rendered slide images (`llm.reads_retained_content = true`, as decided). Used for better purpose labels and for visual review of renders against the originals. Can be set to `false`, e.g. when pointing at a provider the team trusts less. |
+| Templates in `templates/` | Everything (it is public on the site). |
 | Content passed to `/template-fill` | What the user gives it. |
 
-The hook is a strong guard but pattern-based on Bash commands, so the allow-list in `pptt` is the primary protection: even if Claude ran `pptt` with unexpected flags, nothing content-bearing is printed for reference decks.
+The hook is pattern-based on Bash commands, so the allow-list in `pptt` is the primary protection: nothing content-bearing is printed or sent for reference decks, whatever flags are used.
 
 ### 3.5 Team workflow through git
 
@@ -146,13 +153,52 @@ The hook is a strong guard but pattern-based on Bash commands, so the allow-list
 - **Concurrent edits:** two PRs touching the same template conflict in JSON. `pptt` writes files deterministically (sorted keys, stable IDs, one file per variant), and `/template-add` rebases by re-running the merge from the sources rather than hand-merging JSON.
 - **Branch protection on `main`:** require one review and passing checks.
 
+### 3.6 Configurable LLM
+
+Every judgement task `pptt` needs is defined once, independent of the model, in `tool/pptt/llm/tasks/`: a prompt, an input built only from permitted fields (3.4), and a JSON Schema for the answer. Tasks: `label_purpose`, `name_layout`, `structure_content`, `review_render` (needs vision), `explain_fit`, `summarise_diff`. Because answers are schema-checked, any provider can be swapped in without changing the rest of the tool.
+
+**Provider modes** (`[llm]` in `pptt.toml`):
+
+| `provider` | How tasks are answered | Typical use |
+|---|---|---|
+| `host` (default) | `pptt` writes the task (input + schema) for the agent running it; in Claude Code the skill has Claude answer and passes the answer back (`pptt answer`). The model is whatever Claude Code is using; change it with Claude Code's own model setting. | Normal use in Claude Code |
+| `anthropic` | `pptt` calls the Claude API directly with the configured model. | Running `pptt` outside Claude Code, CI-style batch jobs, or pinning a specific Claude model |
+| `openai_compatible` | `pptt` calls any endpoint speaking the OpenAI chat-completions API at `base_url`: self-hosted vLLM, Ollama or LM Studio, or hosted gateways and providers. | Self-hosted or alternative models |
+| `none` | No LLM. Rules only; anything rules can't decide is asked of the user at the prompt; visual review uses metrics only. | Offline, or when no model may be used |
+
+**Config example**
+
+```toml
+[llm]
+provider = "openai_compatible"       # host | anthropic | openai_compatible | none
+model = "qwen3-72b-instruct"
+base_url = "http://llm.internal:8000/v1"
+api_key_env = "PPTT_LLM_API_KEY"     # name of the env var; the key itself is never in the repo
+vision = true                        # false → review_render falls back to metrics only
+reads_retained_content = true
+timeout_s = 120
+max_retries = 2
+
+[llm.tasks.review_render]            # optional per-task override
+provider = "anthropic"
+model = "claude-opus-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+```
+
+**Behaviour**
+- **Switching:** edit `pptt.toml` (a reviewed change for the whole team), or override for one run with `PPTT_LLM_PROVIDER`, `PPTT_LLM_MODEL` and `PPTT_LLM_BASE_URL` environment variables, or `pptt --llm-provider … --llm-model …`. `pptt llm show` prints the effective setting; `pptt llm test` sends a small task and checks the answer validates.
+- **Capability checks:** if a model can't return valid JSON for a task after retries, or lacks vision for `review_render`, `pptt` falls back to the `none` behaviour for that task and says so in its output and the PR.
+- **Recording:** each template's `sources.json` notes which provider and model produced its labels, so a PR shows when the model changed.
+- **In Claude Code with an API provider:** Claude still runs the skills (the conversation, git and PRs), but `pptt` sends its judgement tasks to the configured provider instead of asking Claude. The skills read `pptt llm show` and adjust.
+- **Reference-only rule** (3.4) applies to every provider; a self-hosted provider does not relax it.
+
 ---
 
 ## 4. Component B: the GitHub Pages site
 
 ### 4.1 Build and deploy
 - `pages.yml` runs on push to `main`: install `pptt`, run `pptt site build` into `_site/`, upload with `actions/upload-pages-artifact`, deploy with `actions/deploy-pages`.
-- The build reads **only** `templates/` and `site/` (page templates and styles). It never sees the inbox or the sources store.
+- The build reads **only** `templates/` and `site/` (page templates and styles). It never reads the inbox or `sources/`.
 - Pure static output: HTML, CSS, SVG, a little vanilla JS for filtering and copy buttons. The generator is part of `pptt` (Jinja), so there is no Node toolchain.
 
 ### 4.2 Pages
@@ -165,12 +211,11 @@ The hook is a strong guard but pattern-based on Bash commands, so the allow-list
 | **Versions** | Each published version stays available at `/t/<slug>/v<n>/`; `/t/<slug>/` points to the latest, so links can pin a version. |
 | **Playground** (later) | Paste a JSON outline; a small JavaScript port of the envelope matching and fit scoring (using canvas text measurement) picks a variant and renders it in the browser. |
 
-### 4.3 Public by default
-The repository is public, and GitHub Pages sites are public (private Pages needs GitHub Enterprise Cloud). So:
-- The site shows template structure, tokens, approved assets and **sample content only**. No slide text, images or thumbnails from any deck are published.
-- Logos and other images in masters become template assets only when the team explicitly approves them (they will then be public).
-- Fonts: only fonts licensed for web hosting (e.g. Google Fonts) are bundled; others fall back to metric-compatible open fonts on the site (Calibri → Carlito, Cambria → Caladea, Arial → Liberation Sans) and the download notes which font to install.
-- If the templates themselves must not be public, the options are a private repo on Enterprise Cloud with private Pages, or keeping the repo private and using the downloads only (no Pages). See open questions.
+### 4.3 Public (as decided)
+The repository and the Pages site are public. Consequences:
+- The site shows template structure, tokens, approved assets and **sample content**. It does not link to or display retained decks, even though they are downloadable from the repo itself.
+- Logos and other images in masters become template assets only when the team approves them.
+- Fonts: only fonts licensed for web distribution (e.g. Google Fonts) are bundled; others fall back to metric-compatible open fonts (Calibri → Carlito, Cambria → Caladea, Arial → Liberation Sans) and the download notes which font to install.
 
 ---
 
@@ -294,11 +339,11 @@ Profiles are stored in `templates/<slug>/fit/examples.json`, so the training dat
 
 | Data | `retained` | `reference_only` |
 |---|---|---|
-| Original file | Kept in the **private sources store** | **Deleted** from the inbox after extraction |
-| Slide text, notes, comments, alt text | Kept in the sources store only; never in this repo | **Never written anywhere** |
-| Image and media pixels | Sources store; in this repo only as approved template assets | **Deleted** |
+| Original file | `sources/` (Git LFS, **public**) | **Deleted** after extraction; container discarded |
+| Slide text, notes, comments, alt text | Inside the original in `sources/`; not copied elsewhere in the repo | **Never written anywhere** |
+| Image and media pixels | Inside the original; as separate files only when approved as template assets | **Deleted** |
 | Image styling | Repo (tokens) | Repo (tokens) |
-| Chart data | Sources store | **Deleted**; chart type and series count kept |
+| Chart data | Inside the original | **Deleted**; chart type and series count kept |
 | Layout geometry, slot roles, variants | Repo | Repo |
 | Relative type hierarchy, spacing | Repo | Repo |
 | Font sizes | Repo (tokens) | Repo, **as suggestions** |
@@ -306,14 +351,14 @@ Profiles are stored in `templates/<slug>/fit/examples.json`, so the training dat
 | Font families | Repo (tokens) | Repo, **as suggestions** |
 | Content profiles | Repo (`fit/examples.json`) | Repo, bucketed |
 | Logos/images in masters | Template asset only once approved (then public) | **Deleted** |
-| Author, company, file properties | Sources store | **Deleted** |
+| Author, company, file properties | Inside the original (`pptt` warns about them before committing; option to strip) | **Deleted** |
 
-### 9.2 The private sources store
-This repository is public, so retained originals and their content must not be committed here. `pptt.toml` points to a sources store, one of:
-- **A separate private GitHub repo** (recommended), e.g. `ppt-templater-sources`, with Git LFS for the decks. `pptt` reads and writes it through a local checkout. Team access is managed as for any private repo.
-- **A shared drive path** (network folder, synced cloud drive).
-
-`pptt check` re-renders originals from the store for visual diffs; CI in this public repo never accesses it.
+### 9.2 Retained decks in this repo (for now)
+- Retained decks are committed to `sources/<slug>/` and tracked with **Git LFS** (`.gitattributes`: `sources/** filter=lfs`). Check the account's LFS storage and bandwidth allowance; ~20 templates × 1–5 decks is well within normal use, but large image-heavy decks add up.
+- **They are public.** Before committing, the skill shows the list of retained decks and asks the user to confirm each is fine to publish. `pptt` lists document properties (author, company, comments, hidden slides, speaker notes) and offers to strip them from the committed copy.
+- Text extracted from retained decks for the content-fit model is stored only as profiles (counts, lengths), not as text; the text stays inside the original file.
+- `pptt check` uses `sources/` for visual-fidelity diffs. CI does not need to fetch LFS objects (`lfs: false` on checkout) except in an optional scheduled job.
+- **Moving to a private store later:** set `sources.path` in `pptt.toml` to a checkout of a private repo or a shared drive and run `pptt sources move`. Removing the decks from this public repo's *history* additionally needs `git filter-repo` (or BFG), a force-push, and pruning LFS objects through GitHub support; copies already downloaded by others can't be recalled. `pptt` documents the steps but does not rewrite history itself.
 
 ### 9.3 Suggestions (colours, font families, font sizes)
 - Values observed in reference-only decks are compared with the template's tokens.
@@ -324,13 +369,13 @@ This repository is public, so retained originals and their content must not be c
 - Until accepted, layouts learned from reference decks render with the template's existing tokens (closest by role).
 
 ### 9.4 Enforcement
-- `inbox/` is git-ignored; the pre-commit hook and CI refuse Office files and anything under `inbox/` in any commit.
+- `inbox/` is git-ignored. The pre-commit hook and CI refuse anything under `inbox/`, and Office files anywhere except `sources/`. Every file in `sources/` must be LFS-tracked and listed as `retained` in a `sources.json` with a matching SHA-256; any file whose hash matches a reference-only HMAC entry is rejected.
 - Reference features pass through an **allow-list serializer** in `pptt`; the files they land in are validated against JSON Schemas with `additionalProperties: false`, locally and in CI.
-- `pptt` reads reference decks into memory, never writes extracted content to disk, and deletes the inbox file after a successful merge. It then writes a **purge record** to `templates/<slug>/sources.json` (source id, date, HMAC, list of fields kept).
+- Reference decks are processed only in cloud sessions (3.3). `pptt` reads them into memory, never writes extracted content to disk, and deletes the inbox file after a successful merge. It then writes a **purge record** to `templates/<slug>/sources.json` (source id, date, HMAC, list of fields kept).
 - On failure, the deck is deleted anyway and marked `failed_purged`.
-- Claude Code hook and permission rules keep Claude from reading reference decks (3.4).
-- Limits, stated honestly: on a personal computer, a deleted file may be recoverable from disk or backups (Time Machine, OneDrive sync) until overwritten. For the strongest guarantee, process reference-only decks in a Claude Code cloud session, whose container is discarded, or keep `inbox/` outside synced folders. And once anything is pushed to a public repo it should be treated as published, which is why the commit-time guards matter.
-- Changing a source from retained to reference-only (`/template-retention`) deletes it from the sources store and strips its content-bearing features; history in the *private* sources repo needs a history rewrite to fully remove it, which `pptt` documents but does not do automatically.
+- Every LLM request for a reference deck is built from allow-listed fields only, whatever the provider; the Claude Code hook and permission rules also keep Claude from opening the files (3.4).
+- Limits, stated honestly: the cloud-only rule is what makes deletion reliable; if it is ever switched off, a deleted file on a personal computer may survive in disk backups or sync folders. And anything pushed to this public repo should be treated as published, which is why the commit-time guards matter.
+- Changing a source from retained to reference-only (`/template-retention`) removes it from `sources/` and strips its content-bearing features from the current tree. It remains in git history until history is rewritten (9.2).
 
 ---
 
@@ -426,7 +471,7 @@ Exporters live in `pptt.render` and are used by `/template-fill`, `pptt check` a
 - `tokens.json` (W3C Design Tokens format) and `tokens.css`.
 
 ### 12.4 Fonts
-- Brand fonts are kept in the private sources store (not this public repo) and used for local checks and `/template-fill` output.
+- Brand fonts are **not** committed (publishing them usually breaks their licence). Each user installs them locally, or keeps them in a git-ignored `fonts/` folder, for checks and `/template-fill` output.
 - The site and downloads bundle only fonts licensed for web distribution; otherwise metric-compatible fallbacks, with a note in the download.
 
 ---
@@ -436,10 +481,10 @@ Exporters live in `pptt.render` and are used by `/template-fill`, `pptt check` a
 ```
 ppt-templater/                       (public)
 ├─ PLAN.md
-├─ pptt.toml                         config: default retention, sources store path, claude_reads_retained_content
+├─ pptt.toml                         config: retention, sources path, [llm] provider/model/base_url/api_key_env, cloud-only rule
 ├─ .claude/
 │  ├─ settings.json                  deny rules, hook registration
-│  ├─ hooks/guard_reference.py       blocks Claude reading reference decks / sources store
+│  ├─ hooks/guard_reference.py       blocks Claude reading reference decks
 │  └─ skills/
 │     ├─ template-new/SKILL.md
 │     ├─ template-add/SKILL.md
@@ -457,6 +502,7 @@ ppt-templater/                       (public)
 │  ├─ pptt/analysis/                 inheritance, typography, image styles, geometry, clustering
 │  ├─ pptt/retention/                allow-list serializer, purge, suggestions
 │  ├─ pptt/fit/                      profiles, envelopes, ranking, fit scoring
+│  ├─ pptt/llm/                      providers (host, anthropic, openai_compatible, none) + task definitions
 │  ├─ pptt/templates/                merge, diff, versioning
 │  ├─ pptt/render/                   html, svg, tokens; layout + text fitting
 │  ├─ pptt/site/                     static site generator
@@ -474,6 +520,9 @@ ppt-templater/                       (public)
 │     ├─ previews/                   PNG snapshots of empty variants (for regression)
 │     └─ CHANGELOG.md
 ├─ fit/shared/model.json             shared ranking model
+├─ sources/<slug>/                   retained decks (Git LFS, public)
+├─ .gitattributes                    LFS tracking for sources/
+├─ fonts/                            git-ignored, local brand fonts
 ├─ tests/corpus/                     synthetic decks generated by script (safe to publish)
 ├─ inbox/                            git-ignored
 └─ out/                              git-ignored (filled slides)
@@ -491,8 +540,10 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 | Privacy guards: no Office files, nothing from `inbox/`, allow-list schemas, no fields outside the allow-list in reference features | ✓ | ✓ |
 | Render every variant to HTML and SVG without errors | ✓ | ✓ |
 | Visual regression vs committed `previews/` (template changes are intentional, so the PR shows before/after) | ✓ | ✓, previews uploaded as an artifact |
-| Visual fidelity vs original slides (LibreOffice render of the source, SSIM + box IoU) | ✓ retained decks only, needs the sources store | — |
-| Claude visual review of screenshots | ✓ template renders always; originals only if 3.4 allows | — |
+| Visual fidelity vs original slides (LibreOffice render of the source, SSIM + box IoU) | ✓ retained decks (`sources/`) | optional scheduled job (fetches LFS) |
+| Sources integrity: every file in `sources/` is LFS-tracked, registered as retained, hash matches | ✓ | ✓ |
+| LLM config valid; no secrets in `pptt.toml` | ✓ (`pptt llm test` on demand) | ✓ (static check only) |
+| LLM visual review of screenshots vs originals (vision-capable provider) | ✓ | — |
 | HTML vs SVG consistency (< 2% pixel difference) | ✓ | ✓ |
 | Fit model evaluation (held-out accuracy, no overflow rate) | ✓ | ✓ |
 | Unit and golden-IR tests on the synthetic corpus | ✓ | ✓ |
@@ -503,12 +554,12 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 
 | # | Milestone | Scope | Done when |
 |---|---|---|---|
-| **M0** | Scaffold | `pptt` package skeleton, IR schemas, `pptt.toml`, `pptt init` + pre-commit hook, `.claude` settings and guard hook, skill stubs, synthetic corpus generator, `validate.yml`, cloud environment setup script. | `pptt doctor` passes locally and in a cloud session; CI green; guard hook blocks a test read of `inbox/reference/`. |
+| **M0** | Scaffold | `pptt` package skeleton, IR schemas, `pptt.toml`, `pptt init` + pre-commit hook, `.claude` settings and guard hook, skill stubs, synthetic corpus generator, `validate.yml`, cloud environment setup script, Git LFS for `sources/`, **LLM provider layer** (`host`, `anthropic`, `openai_compatible`, `none`) with `pptt llm show/test`. | `pptt doctor` passes locally and in a cloud session; CI green; guard hook blocks a test read of `inbox/reference/`; `pptt llm test` passes against at least `host` and one OpenAI-compatible endpoint. |
 | **M1** | Single-deck extraction | Inheritance, geometry, placeholder layouts, **typography**, **image styling**, tokens. | IR validates for the corpus; font sizes match PowerPoint's effective sizes on a hand-checked sample. |
 | **M2** | HTML exporter + checks | HTML export, text fitting, image styles, fonts; `pptt check` with visual diff; `/template-check`. | SSIM ≥ 0.90 vs LibreOffice render on empty layouts; image-style test deck matches. |
 | **M3** | Pages site v1 | `pptt site build`, home/template/variant pages, downloads, `pages.yml`. | Merging a template to `main` publishes it on Pages within minutes. |
 | **M4** | Batch, clustering, `/template-new` end to end | Multi-deck extraction, layout/variant clustering, Claude labelling and naming, branch + PR creation. | 5 decks from one brand → one template PR with no duplicate variants (manual review). |
-| **M5** | Retention and suggestions | Reference-only path, allow-list, purge records, sources store, suggestions + `/template-suggestions`, `/template-retention`. | Canary leak test passes (section 16); colours, fonts and sizes from reference decks appear only in `suggestions.json`. |
+| **M5** | Retention and suggestions | Reference-only path with cloud-only enforcement, allow-list, purge records, `sources/` integrity checks and publish confirmation, suggestions + `/template-suggestions`, `/template-retention`. | Canary leak test passes (section 16); colours, fonts and sizes from reference decks appear only in `suggestions.json`. |
 | **M6** | Content-fit learning | Profiles, envelopes, shared + per-template ranking, fit scoring, `/template-fill`, overrides. | ≥ 80% variant match on held-out slides, including single-deck templates; no overflow in ≥ 95%. |
 | **M7** | Supplementing + versions | `/template-add`, `pptt diff` in PRs, tags, versioned site paths. | Adding a deck yields a readable PR diff; earlier versions remain on the site unchanged. |
 | **M8** | SVG exporter | SVG export sharing the layout engine; SVG on site and in downloads. | Same SSIM bar as HTML; HTML vs SVG < 2% difference. |
@@ -523,7 +574,8 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 - **Image-style tests:** synthetic deck with one image per effect in section 7.
 - **Golden IR snapshots** for the synthetic corpus.
 - **Privacy leak tests:** reference-only test decks contain unique canary strings in text, notes, alt text, chart data, document properties, EXIF and master images. After `pptt extract`, assert the canaries appear nowhere in the repo working tree, git index, `out/`, temp directories or `pptt`'s printed output; assert their colours, fonts and sizes appear only in `suggestions.json`; assert the inbox file is gone.
-- **Guard tests:** the Claude Code hook blocks Read/Grep/Bash access to `inbox/reference/` and the sources store; the pre-commit hook and CI reject Office files and `inbox/` paths.
+- **Guard tests:** the Claude Code hook blocks Read/Grep/Bash access to `inbox/reference/`; the pre-commit hook and CI reject `inbox/` paths, Office files outside `sources/`, unregistered or non-LFS files in `sources/`; `pptt extract` refuses reference decks when `CLAUDE_CODE_REMOTE` is not set.
+- **LLM provider tests:** each provider against a recorded/mock endpoint; schema validation and fallback to `none`; canary test that no reference-deck content appears in any request payload for any provider; secrets never written to `pptt.toml` or logs.
 - **Fit tests:** held-out evaluation per template; determinism (same input → same variant).
 - **Site tests:** build the site from fixture templates; link check; no files outside `templates/` and `site/` in `_site/`.
 
@@ -534,21 +586,22 @@ All JSON is written with sorted keys and stable IDs so diffs in PRs are small an
 **Risks**
 - *Text rendering differences* between PowerPoint and browsers. Mitigation: own wrapping with real metrics; overflow warnings.
 - *Public site and repo:* anything merged is public. Mitigation: sample content only on the site, commit guards, assets published only on approval.
-- *Font licensing:* brand fonts can't usually be published. Mitigation: fallbacks on the site, real fonts kept in the private store for local use.
+- *Retained decks are public* while they live in this repo, including anything hidden in them (notes, hidden slides, metadata). Mitigation: per-deck publish confirmation, metadata stripping, easy move to a private store later (history rewrite needed).
+- *Font licensing:* brand fonts can't usually be published. Mitigation: fallbacks on the site, fonts installed locally.
+- *Weaker models* (if the LLM is switched) may label less well or fail JSON output. Mitigation: schema validation, retries, fallback to rules + user prompts, model recorded per template.
 - *Hook coverage:* Bash command matching can't catch every possible way of reading a file. Mitigation: `pptt`'s allow-list is the primary protection; the hook is a second line.
-- *Deleted files on personal machines* may linger in backups. Mitigation: cloud sessions or unsynced inbox for reference-only decks (9.4).
 - *Small templates:* little per-template data. Mitigation: envelopes from one example, shared model, overrides.
 - *Exotic image effects* have no exact CSS/SVG equivalent. Mitigation: closest approximation plus an explicit report.
 
 **Decisions recorded**
 - Two components in one repo: `pptt` run from Claude Code, and a GitHub Pages site built by Actions.
-- Claude (in Claude Code) does the judgement work; no self-hosted LLM. Claude sees only content-free summaries of reference-only decks.
+- The site and repo are public.
+- Retained decks live in this repo for now (`sources/`, Git LFS), and are therefore public.
+- The LLM is configurable; default is Claude in Claude Code. The LLM may read retained-deck content; it only ever sees content-free summaries of reference-only decks, whatever the provider.
+- Reference-only decks are processed only in Claude Code cloud sessions.
 - Git is the shared state: PRs for review, merges to publish, tags for versions.
 - Reference-only colours, font families and font sizes are suggestions.
 - Scale: ~5 users, ~20 templates, 1–5 decks per template. Input: PowerPoint only.
 
 **Open questions**
-1. **Public templates:** the repo is public, so the Pages site will be too. Is it acceptable for the templates (layouts, colours, type scale, approved logos) to be publicly visible? If not: private repo with private Pages needs GitHub Enterprise Cloud; otherwise skip Pages and share downloads privately.
-2. **Sources store:** a separate private GitHub repo (recommended) or a shared drive?
-3. **Claude and retained content:** the earlier plan required a self-hosted model. Using Claude Code means what Claude reads goes to Anthropic. Should Claude be allowed to read retained-deck text and slide images for better labelling and visual review (`claude_reads_retained_content`), or keep it off as planned?
-4. **Where reference-only decks are processed:** require cloud sessions for them (strongest deletion guarantee), or allow team members' own computers?
+- None blocking. Worth deciding before M5: whether `pptt` should strip document properties and speaker notes from retained decks by default before they are committed.
