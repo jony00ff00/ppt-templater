@@ -151,7 +151,7 @@ def test_cli_inbox_rejects_non_pptx(tmp_repo, tmp_path):
 
 
 def test_cli_not_yet(tmp_repo):
-    assert cli.main(["extract"]) == cli.EXIT_USAGE
+    assert cli.main(["check"]) == cli.EXIT_USAGE  # still a later milestone (M2)
 
 
 def test_cli_guard_ci_on_this_repo(repo_root, monkeypatch):

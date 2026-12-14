@@ -41,9 +41,26 @@ For Claude Code cloud sessions, `infra/cloud-setup.sh` is a ready-made environme
 | `pptt guard precommit\|ci` | Refuses anything that could leak deck content into this repo |
 | `pptt inbox list\|add\|remove` | Decks waiting for extraction (names and sizes only) |
 | `pptt llm show\|test\|pending\|answer` | The configured LLM, a content-free smoke test, and the `host` task queue |
+| `pptt extract --new <name> [--deck <file>]` | Turns one retained deck into `templates/<slug>/` and stores a stripped copy in `sources/<slug>/` |
 | `pptt corpus build` | Generates the synthetic test decks into `tests/corpus/out/` |
 
-`pptt extract`, `check`, `purge` and `site` arrive in later milestones.
+`pptt check`, `purge` and `site` arrive in later milestones.
+
+### What `pptt extract` produces
+
+```
+templates/<slug>/template.json                    canvas, tokens (colours, fonts, type scale, image styles), assets, layoutOrder
+templates/<slug>/layouts/<layout>/layout.json      purpose, how it was labelled, variantOrder
+templates/<slug>/layouts/<layout>/<variant>.json   background and elements: shapes, assets and slots
+templates/<slug>/assets/                           pictures from the masters and layouts (logos, backgrounds)
+templates/<slug>/sources.json, CHANGELOG.md
+sources/<slug>/<deck>.pptx                         the deck with notes, comments and properties removed
+```
+
+Font sizes are the effective sizes after PowerPoint's inheritance (run → paragraph → shape →
+layout → master → theme → presentation defaults); a slot that shrinks text to fit records both the
+nominal size (`pt`) and the smallest size seen (`minPt`). Slide text is never copied into the
+template: slots keep only length statistics (characters, words, list items).
 
 ## Choosing the LLM
 

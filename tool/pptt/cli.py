@@ -89,6 +89,30 @@ def cmd_inbox_remove(args) -> int:
     return EXIT_OK
 
 
+def cmd_extract(args) -> int:
+    from pptt.extract.run import ExtractError, ReferenceNotYet, extract_new
+    from pptt.privacy import PrivacyViolation
+    cfg = _config(args)
+    try:
+        out = extract_new(cfg, args.new, args.deck)
+    except ReferenceNotYet as e:
+        print(e, file=sys.stderr)
+        return EXIT_USAGE
+    except (ExtractError, PrivacyViolation) as e:
+        print(f"Cannot extract: {e}", file=sys.stderr)
+        return EXIT_FAIL
+    if out.status == "pending":
+        print(f"Waiting for the LLM to label {len(out.pending_layouts)} layout(s): {', '.join(out.pending_layouts)}.")
+        print("Nothing was written. Answer the tasks listed by `pptt llm pending`, then run this command again.")
+        return EXIT_PENDING
+    rel = out.folder.relative_to(cfg.root)
+    print(f"Created {rel}/ from a {out.slides}-slide deck: {out.layouts} layouts, {out.variants} variants.")
+    if out.stripped:
+        print(f"Removed from the stored copy: {', '.join(out.stripped)}.")
+    print("Review the folder, then commit it on a template/ branch (the pre-commit guard checks it).")
+    return EXIT_OK
+
+
 def cmd_not_yet(args) -> int:
     print(f"`pptt {args.command}` arrives in a later milestone (see PLAN.md section 15).", file=sys.stderr)
     return EXIT_USAGE
@@ -239,8 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--no-legacy", action="store_true", help="skip the LibreOffice .ppt conversion")
     x.set_defaults(func=cmd_corpus_build)
 
-    for name, helptext in (("extract", "extract templates from inbox decks (M1)"),
-                           ("purge", "purge reference-only decks (M5)"),
+    s = sub.add_parser("extract", help="turn a retained deck from the inbox into a new template")
+    s.add_argument("--new", required=True, metavar="NAME", help="name of the new template")
+    s.add_argument("--deck", help="file name in the inbox (needed when several decks are waiting)")
+    s.set_defaults(func=cmd_extract)
+
+    for name, helptext in (("purge", "purge reference-only decks (M5)"),
                            ("check", "render and check templates (M2)"),
                            ("site", "build the GitHub Pages site (M3)")):
         s = sub.add_parser(name, help=helptext)

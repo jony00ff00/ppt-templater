@@ -15,9 +15,12 @@ Create a new template from decks in the inbox.
    `pptt inbox add <path> --retain` or `pptt inbox add <path> --reference`.
 3. For decks listed as `undecided`, ask the user, one by one: *retain* (kept in `sources/`, public)
    or *reference only* (structure learned, then deleted; colours, fonts and sizes become suggestions).
-4. `pptt extract --new <name>` *(arrives in M1; until then tell the user extraction is not built yet)*.
-5. Summarise the clusters `pptt` reports; answer pending labelling tasks; confirm purpose labels and
-   names with the user.
+4. `pptt extract --new <name>`, adding `--deck <file name>` when several decks are waiting.
+   *Today (M1) this takes one retained deck; several decks per template arrive in M4 and
+   reference-only decks in M5. Tell the user if they ask for either.* Exit code 3 means a layout
+   still needs a purpose label: answer the pending tasks (see below) and run the same command again.
+5. Summarise what `pptt` created (layouts, variants, type scale, image styles from
+   `templates/<slug>/template.json`); confirm purpose labels and names with the user.
 6. `pptt check <slug>`; show the user screenshots of the rendered layouts next to the originals
    (retained decks only).
 7. Branch, commit, push, and open a pull request whose description comes from `pptt diff`.

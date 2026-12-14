@@ -94,12 +94,17 @@ def _new(widescreen: bool = True) -> Presentation:
     if widescreen:
         k = WIDE[0] / prs.slide_width
         prs.slide_width, prs.slide_height = WIDE
-        # Stretch master and layout placeholders horizontally so they fit the wider slide.
+        # Stretch master and layout shapes horizontally so they fit the wider slide. Only shapes
+        # with their own xfrm: a layout placeholder without one inherits the (already stretched)
+        # master position, and python-pptx reports that inherited value through shape.left.
         for holder in [prs.slide_master, *prs.slide_layouts]:
             for shape in holder.shapes:
-                if shape.left is not None and shape.width is not None:
-                    shape.left = Emu(int(shape.left * k))
-                    shape.width = Emu(int(shape.width * k))
+                xfrm = shape._element.find(f".//{qn('a:xfrm')}")
+                if xfrm is None or xfrm.find(qn("a:off")) is None or xfrm.find(qn("a:ext")) is None:
+                    continue
+                x, y, cx, cy = shape.left, shape.top, shape.width, shape.height
+                shape.left, shape.top = Emu(int(x * k)), y
+                shape.width, shape.height = Emu(int(cx * k)), cy
     cp = prs.core_properties
     cp.created = cp.modified = FIXED_TIME
     cp.last_printed = FIXED_TIME

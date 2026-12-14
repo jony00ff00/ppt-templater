@@ -92,7 +92,30 @@ def _registry(root: Path, paths: list[str], read) -> tuple[dict[str, str], set[s
                         retained[s["path"]] = s["sha256"]
                     elif s.get("retention") == "reference_only" and "hmac" in s:
                         reference_hmacs.add(s["hmac"])
+    findings.extend(_template_irs(root, paths, read))
     return retained, reference_hmacs, findings
+
+
+def _template_irs(root: Path, paths: list[str], read) -> list[Finding]:
+    """Each templates/<slug>/ with a template.json must assemble into a valid template IR."""
+    from pptt.extract.writer import AssembleError, assemble
+    present = set(paths)
+    findings: list[Finding] = []
+    for p in paths:
+        parts = PurePosixPath(p).parts
+        if len(parts) != 3 or parts[0] != "templates" or parts[2] != "template.json":
+            continue
+        prefix = f"templates/{parts[1]}/"
+        try:
+            ir = assemble(lambda rel: read(rel) if rel in present else None, prefix)
+        except AssembleError as e:
+            findings.append(Finding(p, str(e)))
+            continue
+        for err in schemas.errors(root / "schema", "template-ir", ir):
+            findings.append(Finding(p, f"assembled template: schema template-ir: {err}"))
+        if ir.get("id") != parts[1]:
+            findings.append(Finding(p, f"template id {ir.get('id')!r} does not match its folder {parts[1]!r}"))
+    return findings
 
 
 def check(root: Path, mode: str) -> list[Finding]:
@@ -115,7 +138,15 @@ def check(root: Path, mode: str) -> list[Finding]:
 
     retained, reference_hmacs, schema_findings = _registry(root, all_paths, read)
     changed = set(paths)
-    findings.extend(f for f in schema_findings if f.path in changed or mode == "ci")
+    changed_folders = {"/".join(PurePosixPath(p).parts[:2]) + "/" for p in changed if p.startswith("templates/")}
+
+    def relevant(f: Finding) -> bool:
+        if mode == "ci" or f.path in changed:
+            return True
+        # An assembled-template finding concerns the whole folder: report it when any file in it changed.
+        return f.path.endswith("/template.json") and any(f.path.startswith(d) for d in changed_folders)
+
+    findings.extend(f for f in schema_findings if relevant(f))
 
     for p in paths:
         if any(p == d.rstrip("/") or p.startswith(d) for d in NEVER_COMMIT_DIRS):
