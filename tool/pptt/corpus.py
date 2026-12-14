@@ -529,6 +529,242 @@ def build_legacy(out: Path, basic: Path, soffice: str | None) -> Path | None:
         return dest
 
 
+# ---------------------------------------------------------------- a branded family of decks
+
+BRAND_COLORS = {"dk1": "222222", "lt1": "FFFFFF", "dk2": "0B3D91", "lt2": "EEF2F8", "accent1": "0B3D91",
+                "accent2": "2E8B57", "accent3": "F2A900", "accent4": "C8102E", "accent5": "5B6770",
+                "accent6": "00A3AD", "hlink": "0B3D91", "folHlink": "5B6770"}
+BRAND_FONTS = ("Cambria", "Calibri")
+A_NS = NS["a"]
+
+
+def _logo_png() -> io.BytesIO:
+    img = Image.new("RGBA", (400, 200), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse([10, 20, 170, 180], fill=(11, 61, 145, 255))
+    d.rectangle([200, 70, 390, 130], fill=(242, 169, 0, 255))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    buf.seek(0)
+    return buf
+
+
+def _brand_theme(prs) -> None:
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    part = prs.slide_master.part.part_related_by(RT.THEME)
+    root = etree.fromstring(part.blob)
+    cs = root.find(f".//{{{A_NS}}}clrScheme")
+    cs.set("name", "Brand")
+    for slot, hex_ in BRAND_COLORS.items():
+        el = cs.find(f"{{{A_NS}}}{slot}")
+        for c in list(el):
+            el.remove(c)
+        etree.SubElement(el, f"{{{A_NS}}}srgbClr").set("val", hex_)
+    fs = root.find(f".//{{{A_NS}}}fontScheme")
+    fs.find(f"{{{A_NS}}}majorFont/{{{A_NS}}}latin").set("typeface", BRAND_FONTS[0])
+    fs.find(f"{{{A_NS}}}minorFont/{{{A_NS}}}latin").set("typeface", BRAND_FONTS[1])
+    part._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def _sp_xml(sid: int, name: str, x, y, cx, cy, fill: str, prst: str = "rect", text: str = "",
+            text_rpr: str = "") -> str:
+    tx = ""
+    if text:
+        tx = (f'<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/>'
+              f'<a:p><a:r><a:rPr lang="en-US" {text_rpr}/><a:t>{text}</a:t></a:r></a:p></p:txBody>')
+    return (f'<p:sp xmlns:p="{NS["p"]}" xmlns:a="{A_NS}"><p:nvSpPr><p:cNvPr id="{sid}" name="{name}"/>'
+            f'<p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{int(x)}" y="{int(y)}"/>'
+            f'<a:ext cx="{int(cx)}" cy="{int(cy)}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom>'
+            f'{fill}<a:ln><a:noFill/></a:ln></p:spPr>{tx}</p:sp>')
+
+
+def _bg(owner_el, fill_xml: str) -> None:
+    csld = owner_el.find(qn("p:cSld"))
+    old = csld.find(qn("p:bg"))
+    if old is not None:
+        csld.remove(old)
+    bg = etree.fromstring(f'<p:bg xmlns:p="{NS["p"]}" xmlns:a="{A_NS}"><p:bgPr>{fill_xml}<a:effectLst/></p:bgPr></p:bg>')
+    csld.insert(0, bg)
+
+
+def _title_color(layout, scheme: str) -> None:
+    """Colour the layout's title placeholder text through its lstStyle."""
+    ph = next(p for p in layout.placeholders if p.placeholder_format.type in (1, 3))  # TITLE, CENTER_TITLE
+    tx = ph._element.find(qn("p:txBody"))
+    lst = tx.find(qn("a:lstStyle"))
+    lvl = lst.find(qn("a:lvl1pPr"))
+    if lvl is None:
+        lvl = etree.SubElement(lst, qn("a:lvl1pPr"))
+    d = lvl.find(qn("a:defRPr"))
+    if d is None:
+        d = etree.SubElement(lvl, qn("a:defRPr"))
+    for old in d.findall(qn("a:solidFill")):
+        d.remove(old)
+    f = etree.Element(qn("a:solidFill"))
+    d.insert(0, f)
+    etree.SubElement(f, qn("a:schemeClr")).set("val", scheme)
+
+
+def _brand_base() -> Presentation:
+    prs = _new()
+    _brand_theme(prs)
+    master = prs.slide_master
+    tree = master._element.find(f".//{qn('p:spTree')}")
+    w, h = WIDE
+    # Bottom accent bar, footer brand text and a logo on the master.
+    tree.append(etree.fromstring(_sp_xml(901, "Accent bar", 0, h - Inches(0.12), w, Inches(0.12),
+                                         '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>')))
+    tree.append(etree.fromstring(_sp_xml(902, "Brand mark", Inches(0.5), h - Inches(0.5), Inches(1.6), Inches(0.25),
+                                         "<a:noFill/>", text="Brand Co.",
+                                         text_rpr='sz="1000" b="1"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill></a:rPr><a:rPr lang="en-US"')))
+    _, rid = master.part.get_or_add_image_part(_logo_png())
+    tree.append(etree.fromstring(
+        f'<p:pic xmlns:p="{NS["p"]}" xmlns:a="{A_NS}" xmlns:r="{NS["r"]}"><p:nvPicPr><p:cNvPr id="903" name="Logo"/>'
+        f'<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr userDrawn="1"/></p:nvPicPr>'
+        f'<p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+        f'<p:spPr><a:xfrm><a:off x="{int(w - Inches(1.3))}" y="{int(Inches(0.25))}"/><a:ext cx="{int(Inches(0.8))}" '
+        f'cy="{int(Inches(0.4))}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'))
+    # Master title colour: the brand's dark blue.
+    t = master._element.find(f".//{qn('p:titleStyle')}/{qn('a:lvl1pPr')}/{qn('a:defRPr')}")
+    for c in t.findall(qn("a:solidFill")):
+        t.remove(c)
+    f = etree.Element(qn("a:solidFill"))
+    etree.SubElement(f, qn("a:schemeClr")).set("val", "tx2")
+    t.insert(0, f)
+    # Title Slide: full-bleed brand colour, white title, no master graphics.
+    title_layout = _layout(prs, "Title Slide")
+    _bg(title_layout._element, '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>')
+    title_layout._element.set("showMasterSp", "0")
+    _title_color(title_layout, "bg1")
+    lt = title_layout._element.find(f".//{qn('p:spTree')}")
+    lt.append(etree.fromstring(_sp_xml(904, "Rule", Inches(1.5), Inches(4.0), Inches(3), Inches(0.06),
+                                       '<a:solidFill><a:schemeClr val="accent3"/></a:solidFill>')))
+    # Section Header: a gradient.
+    _bg(_layout(prs, "Section Header")._element,
+        '<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"/></a:gs>'
+        '<a:gs pos="100000"><a:schemeClr val="accent6"/></a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>')
+    _title_color(_layout(prs, "Section Header"), "bg1")
+    return prs
+
+
+def _brand_title(prs, title: str, sub: str):
+    s = prs.slides.add_slide(_layout(prs, "Title Slide"))
+    s.shapes.title.text = title
+    s.placeholders[1].text = sub
+
+
+def _brand_bullets(prs, title: str, items: list):
+    s = prs.slides.add_slide(_layout(prs, "Title and Content"))
+    s.shapes.title.text = title
+    tf = s.placeholders[1].text_frame
+    first = True
+    for it in items:
+        level = 1 if it.startswith("- ") else 0
+        text = it[2:] if level else it
+        p = tf.paragraphs[0] if first else tf.add_paragraph()
+        p.text, p.level = text, level
+        first = False
+
+
+def _brand_kpis(prs, title: str, kpis: list[tuple[str, str]]):
+    s = _title_only(prs, title)
+    n = len(kpis)
+    gap, left = Inches(0.4), Inches(0.8)
+    width = (WIDE[0] - 2 * left - gap * (n - 1)) / n
+    for i, (num, label) in enumerate(kpis):
+        box = s.shapes.add_textbox(int(left + i * (width + gap)), Inches(2.3), int(width), Inches(2))
+        tf = box.text_frame
+        tf.text = num
+        tf.paragraphs[0].runs[0].font.size = Pt(54)
+        tf.paragraphs[0].runs[0].font.bold = True
+        tf.paragraphs[0].alignment = PP_ALIGN.CENTER
+        p = tf.add_paragraph()
+        p.text = label
+        p.alignment = PP_ALIGN.CENTER
+        p.runs[0].font.size = Pt(16)
+
+
+def _brand_grid(prs, title: str, cards: list[str]):
+    s = _title_only(prs, title)
+    n = len(cards)
+    gap, left = Inches(0.35), Inches(0.8)
+    width = (WIDE[0] - 2 * left - gap * (n - 1)) / n
+    for i, text in enumerate(cards):
+        card = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, int(left + i * (width + gap)), Inches(2.0),
+                                  int(width), Inches(3.8))
+        card.fill.solid()
+        card.fill.fore_color.rgb = RGBColor(0xEE, 0xF2, 0xF8)
+        card.line.fill.background()
+        card.text_frame.text = text
+        card.text_frame.paragraphs[0].runs[0].font.size = Pt(18)
+        card.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+
+
+def _brand_picture(prs, title: str, shift: int = 0):
+    s = _title_only(prs, title)
+    pic = s.shapes.add_picture(_image(1200, 800, seed=3), Inches(0.8) + shift, Inches(1.8), Inches(6.2), Inches(4.4))
+    _set_geom(pic, "roundRect", {"adj": 6000})
+    _effect_lst(pic._element.spPr, '<a:outerShdw blurRad="152400" dist="38100" dir="5400000" algn="t" rotWithShape="0">'
+                                   '<a:srgbClr val="000000"><a:alpha val="35000"/></a:srgbClr></a:outerShdw>')
+    box = s.shapes.add_textbox(Inches(7.4), Inches(1.8), Inches(5.1), Inches(4.4))
+    box.text_frame.word_wrap = True
+    box.text_frame.text = "A short description sits next to the photograph and explains what it shows."
+    box.text_frame.paragraphs[0].runs[0].font.size = Pt(20)
+
+
+def _brand_chart(prs, title: str):
+    s = _title_only(prs, title)
+    data = CategoryChartData()
+    data.categories = ["Q1", "Q2", "Q3", "Q4"]
+    data.add_series("Revenue", (3.1, 3.8, 4.2, 5.0))
+    s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(0.8), Inches(1.7), Inches(11.7), Inches(4.8), data)
+
+
+def _brand_section(prs, title: str):
+    s = prs.slides.add_slide(_layout(prs, "Section Header"))
+    s.shapes.title.text = title
+    s.placeholders[1].text = "Part of the annual review"
+
+
+def build_brand(out: Path) -> list[Path]:
+    """Five decks sharing one branded master, with overlapping slide structures (for merging)."""
+    plans = [
+        [("title", "Annual review", "Brand Co. 2026"), ("bullets", "Agenda", ["Where we are", "What we learned", "- Two surprises", "Next steps"]),
+         ("section", "Results"), ("picture", "Our new office", 0), ("kpis", "Key numbers", [("42%", "Growth"), ("3.1m", "Users"), ("97", "NPS")]),
+         ("title", "Thank you", "Questions welcome")],
+        [("title", "Product update", "Spring release"), ("bullets", "What shipped", ["Faster search", "- Twice as fast", "New reports", "Mobile app"]),
+         ("chart", "Revenue by quarter"), ("section", "Roadmap"), ("grid", "Three priorities", ["Reliability", "Speed", "Design"])],
+        [("title", "Hiring plan", "Engineering"), ("grid", "Three pillars", ["People", "Process", "Platform"]),
+         ("kpis", "Headcount", [("120", "Today"), ("150", "Target"), ("8", "Teams")]), ("bullets", "Open roles", ["Backend", "Frontend", "Design", "Data"])],
+        [("title", "Customer stories", "Three examples"), ("picture", "A happy customer", 0),
+         ("kpis", "Impact", [("2x", "Speed"), ("-30%", "Cost"), ("4.8", "Rating"), ("12", "Countries")]), ("section", "Case studies"),
+         ("bullets", "Lessons", ["Start small", "- Pilot first", "Measure everything"])],
+        [("title", "Board update", "Q4"), ("bullets", "Summary", ["On track", "Risks", "- Hiring", "- Supply"]),
+         ("picture", "Site visit", 2000), ("chart", "Costs by quarter"), ("grid", "Focus areas", ["Growth", "Margin", "Team"])],
+    ]
+    paths = []
+    for n, plan in enumerate(plans, start=1):
+        prs = _brand_base()
+        for item in plan:
+            kind = item[0]
+            if kind == "title":
+                _brand_title(prs, item[1], item[2])
+            elif kind == "bullets":
+                _brand_bullets(prs, item[1], item[2])
+            elif kind == "section":
+                _brand_section(prs, item[1])
+            elif kind == "picture":
+                _brand_picture(prs, item[1], item[2])
+            elif kind == "kpis":
+                _brand_kpis(prs, item[1], item[2])
+            elif kind == "grid":
+                _brand_grid(prs, item[1], item[2])
+            elif kind == "chart":
+                _brand_chart(prs, item[1])
+        paths.append(_save(prs, out / f"brand-{n}.pptx"))
+    return paths
+
+
 def build(out: Path, soffice: str | None = None, legacy: bool = True) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     built = {
@@ -538,6 +774,8 @@ def build(out: Path, soffice: str | None = None, legacy: bool = True) -> dict:
         "aspect-4x3": build_aspect_4x3(out),
         "canary-reference": build_canary(out),
     }
+    for p in build_brand(out):
+        built[p.stem] = p
     legacy_path = build_legacy(out, built["basic"], soffice) if legacy else None
     if legacy_path:
         built["legacy"] = legacy_path

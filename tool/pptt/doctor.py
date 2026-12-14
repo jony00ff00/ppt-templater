@@ -60,7 +60,7 @@ def run(root: Path, ci: bool = False) -> list[Check]:
     v = sys.version_info
     add(OK if v >= (3, 11) else FAIL, "python", f"{v.major}.{v.minor}.{v.micro}")
 
-    for mod in ("pptx", "lxml", "jsonschema", "PIL", "httpx"):
+    for mod in ("pptx", "lxml", "jsonschema", "PIL", "httpx", "numpy", "jinja2"):
         try:
             importlib.import_module(mod)
             add(OK, f"module {mod}", "installed")
@@ -100,7 +100,14 @@ def run(root: Path, ci: bool = False) -> list[Check]:
         add(WARN, "LibreOffice", "not found: needed for .ppt conversion and reference renders (M1+)")
 
     chromium = find_chromium()
-    add(OK if chromium else WARN, "Chromium", chromium or "not found: needed for HTML screenshots (M2+); set PPTT_CHROMIUM")
+    add(OK if chromium else WARN, "Chromium", chromium or "not found: needed for screenshots in `pptt check`; set PPTT_CHROMIUM")
+    try:
+        importlib.import_module("playwright")
+        add(OK, "module playwright", "installed")
+    except ImportError:
+        add(WARN, "module playwright", 'missing: pip install -e "tool[render]" (screenshots in `pptt check`)')
+    pdftoppm = shutil.which("pdftoppm")
+    add(OK if pdftoppm else WARN, "pdftoppm", pdftoppm or "not found: install poppler-utils (LibreOffice renders in `pptt check`)")
 
     cloud = is_cloud_session()
     if cfg is not None:

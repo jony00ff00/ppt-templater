@@ -129,6 +129,10 @@ def text_style(info: ShapeInfo, role: str, deck: Deck, reg: Registry) -> tuple[d
     scale = body.font_scale if body else 1.0
     base = info.levels[0] if info.levels else None
     run = _dominant(info.paragraphs, info.levels)
+    if role == "number":
+        # The figure, not its label, defines a number slot's style.
+        sized = [x for p in info.paragraphs for x in p.runs if x.text.strip()]
+        run = max(sized, key=lambda x: x.size_pt) if sized else run
     if run is not None:
         design_pt = r(run.size_pt / scale, 2)   # paragraph sizes include autofit's fontScale
     else:
@@ -146,9 +150,22 @@ def text_style(info: ShapeInfo, role: str, deck: Deck, reg: Registry) -> tuple[d
         sig["letterSpacing"] = run.letter_spacing_pt
     if first is not None and first.line_spacing:
         sig["lineHeight"] = r(first.line_spacing / (1 - body.line_reduction) if body and body.line_reduction < 1 else first.line_spacing, 3)
+    if base is not None:
+        if base.space_before_pt:
+            sig["spaceBefore"] = base.space_before_pt
+        if base.space_after_pt:
+            sig["spaceAfter"] = base.space_after_pt
     if role in ("body", "other") and len(info.levels) > 1:
-        lv = [{"pt": p.runs[0].size_pt, "indent": r(p.margin_left_emu / deck.canvas.w, 4),
-               **({"bullet": p.bullet} if p.bullet else {})} for p in info.levels]
+        lv = []
+        for p in info.levels:
+            item = {"pt": p.runs[0].size_pt, "indent": r(p.margin_left_emu / deck.canvas.w, 4)}
+            if p.indent_emu < 0:
+                item["hang"] = r(-p.indent_emu / deck.canvas.w, 4)
+            if p.bullet:
+                item["bullet"] = p.bullet
+            if p.space_before_pt:
+                item["spaceBefore"] = p.space_before_pt
+            lv.append(item)
         if len({x["pt"] for x in lv}) > 1 or any("bullet" in x for x in lv):
             sig["levels"] = lv
 
@@ -172,11 +189,17 @@ def text_style(info: ShapeInfo, role: str, deck: Deck, reg: Registry) -> tuple[d
     return style, {"sig": sig, "displayed": displayed}
 
 
+def _is_stat(p: ParagraphStyle) -> bool:
+    t = p.text.strip()
+    return (p.size_pt or 0) >= 36 and 0 < len(t) <= 8 and any(ch.isdigit() for ch in t)
+
+
 def text_role(info: ShapeInfo) -> str:
-    """Role of a text box that is not a placeholder."""
-    text = " ".join(p.text for p in info.paragraphs).strip()
-    size = max((p.size_pt or 0 for p in info.paragraphs), default=0)
-    if size >= 36 and len(text) <= 8 and any(ch.isdigit() for ch in text):
+    """Role of a text box that is not a placeholder. A big short figure (with or without a label
+    under it) is a number; small text is a caption."""
+    filled = [p for p in info.paragraphs if p.text.strip()]
+    size = max((p.size_pt or 0 for p in filled), default=0)
+    if filled and _is_stat(max(filled, key=lambda p: p.size_pt or 0)) and len(filled) <= 3:
         return "number"
     if size and size <= 12:
         return "caption"
@@ -191,6 +214,7 @@ class Element:
     key: tuple                   # identity for grouping slides into variants
     stats: dict = field(default_factory=dict)   # slot statistics for this one occurrence
     type_use: dict | None = None  # {"group", "sig", "displayed"} for text slots
+    info: ShapeInfo | None = None  # the shape it came from (for filling the variant with this slide's content)
 
 
 def _box_key(box: list[float]) -> tuple:
@@ -268,7 +292,7 @@ def slot(info: ShapeInfo, role: str, deck: Deck, reg: Registry, *, from_layout: 
         stats["items"] = len(filled)
         stats["depth"] = max((p.level for p in filled), default=1)
     key_extra = el.get("image", {}).get("style") if "image" in el else None
-    out.append(Element(el, ("slot", el["role"], _box_key(box), key_extra), stats, type_use))
+    out.append(Element(el, ("slot", el["role"], _box_key(box), key_extra), stats, type_use, info))
     return out
 
 
@@ -482,6 +506,7 @@ def build_layouts(records: list[LayoutRecord], deck: Deck, reg: Registry, source
         for slides in ordered:
             v, u = _variant_from([s.elements for s in slides], [s.hidden for s in slides],
                                  [s.background for s in slides], [s.index for s in slides], source_id)
+            v["_slides"] = slides
             variants.append(v)
             uses.extend(u)
         if not variants:
@@ -496,7 +521,10 @@ def build_layouts(records: list[LayoutRecord], deck: Deck, reg: Registry, source
             count = v["evidence"]
             v["name"] = f"{rec.name}" + ("" if n == 1 else f", variant {n}") + (
                 f" ({count} slide{'s' if count != 1 else ''})" if count else " (unused layout)")
-        layouts.append({"id": lid, "name": rec.name, "variants": variants, "_record": rec})
+        base, u = _variant_from([rec.decorations], [], [rec.background], [], source_id)
+        base["id"] = f"{lid}-base"
+        uses.extend(u)
+        layouts.append({"id": lid, "name": rec.name, "variants": variants, "_record": rec, "_base": base})
     return layouts, uses
 
 
@@ -649,8 +677,14 @@ def label_layouts(layouts: list[dict], deck: Deck, ask_llm: Labeller) -> list[st
 
 # ---------------------------------------------------------------- the whole IR
 
-def build_ir(deck: Deck, template_id: str, name: str, source_id: str, ask_llm: Labeller) -> tuple[dict, dict, list[str]]:
-    """Returns (ir, assets {id: (blob, uri)}, layout ids waiting for the LLM)."""
+def build_ir(deck: Deck, template_id: str, name: str, source_id: str, ask_llm: Labeller,
+             extras: dict | None = None) -> tuple[dict, dict, list[str]]:
+    """Returns (ir, assets {id: (blob, uri)}, layout ids waiting for the LLM).
+
+    With `extras` (a dict), also fills in what checks need and the IR does not keep:
+    extras["bases"][layout id] = the layout's own background and decorations as a variant;
+    extras["slides"] = [(slide index, layout id, variant id, hidden, {slot id: ShapeInfo})].
+    """
     reg = Registry()
     records = read_deck(deck, reg)
     layouts, uses = build_layouts(records, deck, reg, source_id)
@@ -658,13 +692,25 @@ def build_ir(deck: Deck, template_id: str, name: str, source_id: str, ask_llm: L
     types = type_tokens(uses)
     for layout in layouts:
         layout.pop("_record", None)
+        base = layout.pop("_base")
+        for v in layout["variants"]:
+            slides = v.pop("_slides", [])
+            if extras is None:
+                continue
+            for srec in slides:
+                shapes = {v["elements"][i]["id"]: e.info for i, e in enumerate(srec.elements)
+                          if v["elements"][i]["kind"] == "slot" and e.info is not None}
+                extras.setdefault("slides", []).append((srec.index, layout["id"], v["id"], srec.hidden, shapes))
+        if extras is not None:
+            extras.setdefault("bases", {})[layout["id"]] = base
     ordered = [{"id": l["id"], "name": l["name"], "purpose": l.get("purpose", "other"),
                 "labelledBy": l.get("labelledBy", {"method": "rules"}), "variants": l["variants"]} for l in layouts]
     ir = {
         "id": template_id,
         "name": name,
         "version": 1,
-        "canvas": {"aspect": deck.canvas.aspect, "baseWidthPx": deck.canvas.base_w, "baseHeightPx": deck.canvas.base_h},
+        "canvas": {"aspect": deck.canvas.aspect, "baseWidthPx": deck.canvas.base_w, "baseHeightPx": deck.canvas.base_h,
+                   "widthPt": r(deck.canvas.w / 12700, 2)},
         "tokens": {
             "color": color_tokens(deck),
             "font": font_tokens(reg, deck),

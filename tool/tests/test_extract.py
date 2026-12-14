@@ -157,7 +157,7 @@ def test_ir_validates_for_corpus(corpus, work, name):
 
 def test_canvas_and_boxes(corpus, work):
     ir, _, _ = build_ir(_deck(corpus, work, "aspect-4x3.pptx"), "t", "T", "src-1", _rules_only)
-    assert ir["canvas"] == {"aspect": "4:3", "baseWidthPx": 1920, "baseHeightPx": 1440}
+    assert ir["canvas"] == {"aspect": "4:3", "baseWidthPx": 1920, "baseHeightPx": 1440, "widthPt": 720.0}
     for l in ir["layouts"]:
         for v in l["variants"]:
             for e in v["elements"]:

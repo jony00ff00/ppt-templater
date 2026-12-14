@@ -188,10 +188,8 @@ def paragraphs(txbody, ctx: TextContext, body: BodyStyle | None = None) -> list[
         mult, pts = _spacing(_first_child(chain, "a:lnSpc"))
         ps.line_spacing = None if mult is None else mult * (1 - body.line_reduction)
         ps.line_spacing_pt = pts
-        _, ps.space_before_pt = _spacing(_first_child(chain, "a:spcBef"))
-        _, ps.space_after_pt = _spacing(_first_child(chain, "a:spcAft"))
-        ps.space_before_pt = ps.space_before_pt or 0.0
-        ps.space_after_pt = ps.space_after_pt or 0.0
+        bef_mult, bef_pt = _spacing(_first_child(chain, "a:spcBef"))
+        aft_mult, aft_pt = _spacing(_first_child(chain, "a:spcAft"))
         bu_none = _first_child(chain, "a:buNone")
         bu_char = _first_child(chain, "a:buChar")
         bu_auto = _first_child(chain, "a:buAutoNum")
@@ -225,6 +223,10 @@ def paragraphs(txbody, ctx: TextContext, body: BodyStyle | None = None) -> list[
             # Empty paragraph: still record its size from endParaRPr / defaults (affects line height).
             end = p.find(qn("a:endParaRPr"))
             ps.runs.append(_run("", [end, *defrprs], ctx, body))
+        # Percent spacing is a fraction of one line (PowerPoint's single line is 1.2 x the font size).
+        line = 1.2 * (ps.size_pt or ps.runs[0].size_pt)
+        ps.space_before_pt = round(bef_pt if bef_pt is not None else (bef_mult or 0.0) * line, 2)
+        ps.space_after_pt = round(aft_pt if aft_pt is not None else (aft_mult or 0.0) * line, 2)
         out.append(ps)
     return out
 

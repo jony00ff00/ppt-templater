@@ -113,6 +113,35 @@ def cmd_extract(args) -> int:
     return EXIT_OK
 
 
+def cmd_check(args) -> int:
+    from pptt import check
+    root = repo.find_root()
+    results = check.run(root, args.slugs or None, update_previews=args.update_previews,
+                        fidelity=not args.no_fidelity)
+    if not results:
+        print("No templates to check.")
+        return EXIT_OK
+    for r in results:
+        print(f"{'ok  ' if r.ok else 'FAIL'} {r.template}: {r.variants} variants rendered")
+        if r.empty_layouts:
+            worst = min(r.empty_layouts.values())
+            print(f"     empty layouts vs LibreOffice: {len(r.empty_layouts)}, lowest SSIM {worst:.3f}")
+        if r.slides:
+            scores = [s["ssim"] for s in r.slides if "note" not in s]
+            if scores:
+                print(f"     slides vs LibreOffice: {len(r.slides)}, median SSIM {sorted(scores)[len(scores) // 2]:.3f}, "
+                      f"lowest {min(scores):.3f}")
+        for e in r.errors:
+            print(f"     error: {e}")
+        for w in r.warnings:
+            print(f"     warning: {w}")
+        for n in r.notes:
+            print(f"     note: {n}")
+        if r.out_dir:
+            print(f"     report: {r.out_dir.relative_to(root)}/report.md")
+    return EXIT_OK if all(r.ok for r in results) else EXIT_FAIL
+
+
 def cmd_not_yet(args) -> int:
     print(f"`pptt {args.command}` arrives in a later milestone (see PLAN.md section 15).", file=sys.stderr)
     return EXIT_USAGE
@@ -268,8 +297,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--deck", help="file name in the inbox (needed when several decks are waiting)")
     s.set_defaults(func=cmd_extract)
 
+    s = sub.add_parser("check", help="validate, render and compare templates with their sources")
+    s.add_argument("slugs", nargs="*", help="templates to check (default: all)")
+    s.add_argument("--update-previews", action="store_true", help="write the current renders to previews/")
+    s.add_argument("--no-fidelity", action="store_true", help="skip the comparison with LibreOffice renders")
+    s.set_defaults(func=cmd_check)
+
     for name, helptext in (("purge", "purge reference-only decks (M5)"),
-                           ("check", "render and check templates (M2)"),
                            ("site", "build the GitHub Pages site (M3)")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("rest", nargs=argparse.REMAINDER)

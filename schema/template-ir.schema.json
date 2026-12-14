@@ -43,6 +43,11 @@
         "baseHeightPx": {
           "type": "integer",
           "minimum": 1
+        },
+        "widthPt": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Slide width in points (font sizes are in points)."
         }
       }
     },
@@ -275,6 +280,14 @@
         },
         "bullet": {
           "type": "string"
+        },
+        "hang": {
+          "type": "number",
+          "description": "Hanging indent (bullet to text) as a fraction of the canvas width."
+        },
+        "spaceBefore": {
+          "type": "number",
+          "minimum": 0
         }
       }
     },
@@ -323,6 +336,16 @@
           "items": {
             "$ref": "#/$defs/typeLevel"
           }
+        },
+        "spaceBefore": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Points before each paragraph."
+        },
+        "spaceAfter": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Points after each paragraph."
         }
       }
     },

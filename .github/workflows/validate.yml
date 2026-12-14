@@ -25,13 +25,16 @@ jobs:
           cache: pip
           cache-dependency-path: tool/pyproject.toml
 
-      - name: Install LibreOffice (for the legacy .ppt corpus deck)
+      - name: Install LibreOffice, poppler and metric-compatible fonts
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libreoffice-impress
+          sudo apt-get install -y -q --no-install-recommends libreoffice-impress poppler-utils \
+            fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation2
 
       - name: Install pptt
-        run: pip install -e "tool[dev,anthropic]"
+        run: |
+          pip install -e "tool[dev,anthropic,render]"
+          python -m playwright install --with-deps chromium
 
       - name: Content guard (nothing that could leak deck content)
         run: pptt guard ci
@@ -45,6 +48,9 @@ jobs:
       - name: Tests
         run: pytest tool/tests -q
 
+      - name: Check templates (render, previews)
+        run: pptt check --no-fidelity
+
       - name: Build synthetic corpus
         run: pptt corpus build --out tests/corpus/out
 
@@ -53,3 +59,11 @@ jobs:
           name: synthetic-corpus
           path: tests/corpus/out/
           retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: template-check
+          path: out/check/
+          if-no-files-found: ignore
+          retention-days: 14
