@@ -7,10 +7,11 @@ Requirements that shape the design:
 1. **Flexible ingestion.** Decks can be uploaded one at a time, as a batch, or added to an existing template later to broaden what it covers.
 2. **Per-file retention.** Each uploaded file is either **retained** (stored and reusable as a source) or **reference-only** (used to learn structure and use cases, then its content and original file are destroyed).
 3. **Content-fit learning.** The tool learns from the *variation* across a template's slides which layout variant suits which shape of content, and uses that to place new content.
-4. **Reference-only = structure only.** Reference decks contribute structure. Their colours and font families are *noted* and offered to the team as suggestions; nothing is added to the template's look without approval.
+4. **Reference-only = structure only.** Reference decks contribute layout structure. Their colours, font families and font sizes are *noted* and offered to the team as suggestions; nothing is added to the template's look without approval.
 5. **Typography and image styling are first-class.** Font sizes (and the full type hierarchy) and styling applied to images are captured and reproduced.
-6. **Team use, fully self-hosted,** including the LLM. No data leaves the deployment.
+6. **Small team, fully self-hosted,** including the LLM. About 5 users, 20 templates, 1–5 decks per template. No login: everyone who can reach the hosted site can use it. No data leaves the deployment.
 7. **Output priority:** static HTML first, SVG second. No React.
+8. **Input:** PowerPoint only (`.pptx`, `.potx`, legacy `.ppt`). Google Slides and Keynote are out of scope.
 
 ---
 
@@ -18,7 +19,6 @@ Requirements that shape the design:
 
 | Concept | Meaning |
 |---|---|
-| **Workspace** | A team's space: members, roles, templates, approval history. |
 | **Template** | A versioned design system: theme tokens + layouts and their variants + a content-fit model. The thing users export. |
 | **Source deck** | An uploaded `.pptx`/`.ppt`/`.potx` attached to a template. Has a retention mode. |
 | **Retention mode** | `retained`: original file and extracted content kept. `reference_only`: only content-free structural features kept; original and content purged after analysis. |
@@ -27,53 +27,52 @@ Requirements that shape the design:
 | **Variant** | One concrete arrangement of a layout, e.g. *comparison / 2 columns*, *comparison / 3 columns*, *comparison / table*. Variation between variants is what the content-fit model learns from. |
 | **Slot** | A fillable region with a role (`title`, `body`, `image`, `chart`, `quote`, `footer`, …), styling and constraints (font size, max lines, typical length, image aspect ratio). |
 | **Content profile** | A content-free description of a piece of content: item counts, text lengths, list depth, number and aspect ratio of images, presence of numbers or charts. |
-| **Suggestion** | Something noted from a reference-only deck (a colour, font family) awaiting a team decision. |
+| **Suggestion** | Something noted from a reference-only deck (a colour, font family or font size) awaiting a team decision. |
 | **Template IR** | The renderer-neutral JSON representation of all the above. Every exporter reads only this. |
 
 ---
 
 ## 2. Architecture (self-hosted)
 
+Sized for ~5 users and roughly 20–100 decks in total, so the deployment is deliberately small: one host, a handful of containers, no message broker or object store.
+
 ```
-            ┌────────────┐    ┌──────────────┐    ┌──────────────────────┐
- upload ──► │ Web app +  │──► │  Job queue   │──► │ Analysis workers     │
- (1..n)     │ API (auth) │    │  (Redis)     │    │ parse → extract →    │
-            └─────┬──────┘    └──────────────┘    │ cluster → learn →    │
-                  │                               │ merge → purge        │
-                  ▼                               └──┬───────────┬───────┘
-          ┌───────────────┐                          │           │
-          │ MinIO         │◄── originals (retained) ─┘           ▼
-          │ quarantine/   │                          ┌───────────────────────┐
-          │ retained/     │                          │ Local LLM (vLLM /     │
-          │ assets/       │                          │ Ollama), no egress    │
-          └───────────────┘                          └───────────────────────┘
-                  ▲                    ┌──────────────────┐
-                  └──── exports ◄──────│ Postgres         │──► Exporters:
-                                       │ IR, versions,    │    static HTML · SVG
-                                       │ features, audit  │    · design tokens
-                                       └──────────────────┘
+            ┌────────────┐    ┌──────────────────┐    ┌──────────────────────┐
+ upload ──► │ Web app +  │──► │ Postgres         │◄──►│ Worker               │
+ (1..n)     │ API        │    │ IR, versions,    │    │ parse → extract →    │
+            └─────┬──────┘    │ features, jobs,  │    │ cluster → learn →    │
+                  │           │ activity log     │    │ merge → purge        │
+                  ▼           └──────────────────┘    └──┬───────────┬───────┘
+          ┌────────────────┐                             │           │
+          │ Disk volume    │◄── originals (retained) ────┘           ▼
+          │ retained/      │                          ┌───────────────────────┐
+          │ assets/        │                          │ Local LLM (vLLM, GPU),│
+          │ exports/       │                          │ no egress             │
+          └────────────────┘                          └───────────────────────┘
+          quarantine/ = tmpfs (RAM), never on disk
 ```
 
 **Stack**
 - **Backend:** Python 3.12, FastAPI. `python-pptx` + `lxml` for OOXML.
-- **Workers:** Celery or RQ with Redis.
-- **Storage:** MinIO (S3-compatible) with `quarantine/`, `retained/`, `assets/` buckets; Postgres (JSONB for IR).
-- **LLM:** an open-weight instruction model served locally by **vLLM** (GPU) or **Ollama** (CPU/small GPU), behind an internal OpenAI-compatible endpoint. Model choice is configuration; size for a 7–14B-class model as the baseline. Used for: labelling slide purpose, turning raw text into structured content, and naming layouts. Never used as the source of geometry or style.
+- **Jobs:** a Postgres-backed job queue (e.g. `procrastinate`, or a `jobs` table polled with `SELECT … FOR UPDATE SKIP LOCKED`). One or two worker processes are plenty at this scale; no Redis.
+- **Storage:** Postgres (JSONB for IR) plus a mounted disk volume for retained files, assets and exports. Reference-only files live only on a **tmpfs** mount, so they never touch persistent disk.
+- **LLM:** a capable open-weight instruction model served by **vLLM** on the host's GPU, behind an internal OpenAI-compatible endpoint. No need to compromise on model size; the model is configuration and can be swapped. Used for: labelling slide purpose, turning raw text into structured content, and naming layouts. Never used as the source of geometry or style.
 - **Legacy `.ppt` and reference rendering:** headless LibreOffice in a sandboxed container (no network).
-- **Frontend:** a lightweight server-rendered UI (e.g. FastAPI + Jinja + htmx) or a small SPA; the decision doesn't affect exports. Previews use the same HTML exporter.
-- **Exporters:** a Python package (`pptt.render`) so exports run in workers and the CLI with no Node dependency. Text measurement uses real font metrics (`fontTools` / HarfBuzz via `uharfbuzz`).
-- **Deployment:** `docker compose` for small teams; Helm chart later. Network egress blocked for workers and the LLM container.
+- **Frontend:** server-rendered UI (FastAPI + Jinja + htmx). Previews use the same HTML exporter.
+- **Exporters:** a Python package (`pptt.render`) so exports run in the worker and the CLI with no Node dependency. Text measurement uses real font metrics (`fontTools` + `uharfbuzz`).
+- **Deployment:** a single `docker compose` file (app, worker, Postgres, LibreOffice, vLLM). Workers and the LLM container have no outbound network. Nightly backup of Postgres and the data volume.
 
 ---
 
-## 3. Team features
+## 3. Team access
 
-- **Auth:** local accounts plus OIDC/SAML SSO (Keycloak, Entra ID, Google Workspace, etc.).
-- **Roles per workspace:** `owner` (members, retention defaults, deletion), `editor` (upload, curate, approve suggestions), `viewer` (browse, export).
-- **Shared templates** with per-template permissions; a template can be locked so only owners publish new versions.
-- **Review flow:** supplement uploads and suggestions produce a *proposed version*; an editor approves or rejects it, with comments.
-- **Audit log:** uploads, retention changes, purges, approvals, publishes, exports — who and when.
-- **Workspace policy:** default retention mode (e.g. reference-only by default), whether editors may set `retained`, maximum retention period for retained files.
+- **No login.** The site is reachable by the whole team where it's hosted, and everyone can do everything (upload, curate, approve, export, delete).
+- **It must stay on the internal network** (or behind the team's VPN). Because there is no login, the compose file binds to an internal interface only and the README warns against exposing it publicly. If that ever changes, a reverse proxy with basic auth can be added in front without code changes.
+- **Name tag for attribution:** on first visit the UI asks for a display name and keeps it in a cookie. It is used only to attribute actions in the activity log ("Sam approved v3"). It is not an access control.
+- **Review flow:** supplement uploads and suggestions produce a *proposed version*; anyone can approve or reject it, with a comment. This keeps a deliberate step before a template's look changes, which matters for suggestions.
+- **Activity log:** uploads, retention changes, purges, suggestion decisions, publishes, exports, with the name tag and time.
+- **Settings page:** default retention mode for new uploads (e.g. reference-only by default) and maximum retention period for retained files.
+- **Destructive actions** (delete template, delete retained source) ask for confirmation and are logged.
 
 ---
 
@@ -100,8 +99,8 @@ Each file carries its own options:
 ```
 
 ### 4.2 Upload UX
-- Drag-and-drop for many files; each row has a **Retain / Reference only** toggle (default from workspace policy), progress and a preview.
-- Reference-only rows show: *"Content will be deleted after analysis. Only layout structure is kept. Colours and fonts will be shown to you as suggestions."*
+- Drag-and-drop for many files; each row has a **Retain / Reference only** toggle (default from settings), progress and a preview.
+- Reference-only rows show: *"Content will be deleted after analysis. Only layout structure is kept. Colours, fonts and font sizes will be shown to you as suggestions."*
 - Retained decks show slide thumbnails; reference-only decks show **wireframes** (boxes only).
 - Supplement uploads open a review screen: new layouts and variants, variants that gained evidence, changes to the content-fit model, and suggestions.
 
@@ -134,7 +133,7 @@ Out of scope for v1 fidelity (rasterised fallback for retained decks, an opaque 
 
 ## 6. Typography capture
 
-Font sizes and the type hierarchy are kept for **all** decks, including reference-only ones, because they are structure.
+Font sizes and the type hierarchy are captured for all decks. For **retained** decks they become tokens directly. For **reference-only** decks the sizes are **suggestions** (section 9.3); what is kept as structure is only the *relative* hierarchy (which slot is the largest, list levels step down, title vs body ratio), so layouts learned from them still render sensibly with the template's own type scale.
 
 Captured per text slot and per paragraph level:
 - **Effective font size** after inheritance (in pt and in canvas-relative units), and the **autofit state**: `normAutofit fontScale` / `lnSpcReduction`, `spAutoFit`, or none. Both the nominal size and the size actually displayed are stored, so the template can say "44 pt, shrinks to ~36 pt for long titles".
@@ -149,6 +148,8 @@ Derived:
 **Font families:**
 - Retained decks: family and fallback stack become tokens directly.
 - Reference-only decks: families are recorded as **suggestions** only (section 9.3).
+
+**Font sizes from reference-only decks:** each observed size is mapped to a step of the template's type scale by role (title, body level 1, caption…). Where it matches the existing step's range it is just extra evidence; otherwise it becomes a suggestion ("reference deck #2 uses 54 pt titles; template uses 40–44 pt"). Until approved, the layout uses the template's existing step.
 
 Export: CSS `font-size` in `cqw`/`%` of the slide container (scales with the slide), with pt values kept in comments and tokens; SVG `font-size` in viewBox units. Autofit is reproduced by our own fitting step (measured with real font metrics), not by browser auto-sizing.
 
@@ -191,8 +192,13 @@ The goal: given new content, pick the layout variant that fits it best, based on
 
 **What is learned per template:**
 1. **Variant envelopes:** for each variant, the observed range of each profile feature (e.g. *comparison / 3 columns*: 3 items, 15–60 words each, optional icon). Built from slot statistics plus typography (font size bounds how much text fits).
-2. **A ranking model:** a small, explainable model (gradient-boosted trees or logistic regression) trained per template on profile features → variant. Cheap to retrain on every new version, runs on CPU, no GPU needed. With few examples it falls back to envelope matching only.
+2. **A ranking model:** a small, explainable model (gradient-boosted trees or logistic regression) on profile features → variant. Cheap to retrain on every new version, runs on CPU. See *Learning with small templates* below.
 3. **Fit scoring at render time:** after ranking, each candidate variant is actually laid out with measured fonts; overflow, excess shrink (below the variant's minimum font size) or empty slots reduce the score. The best real fit wins.
+
+**Learning with small templates.** With 1–5 decks per template, a template may have only 10–150 slides, and some variants only one or two examples. So:
+- **Envelopes plus fit scoring are the primary mechanism** and work from a single example (an envelope starts as the example's own profile with a tolerance, then widens as evidence arrives).
+- The per-template ranking model is only trained once a template has enough examples (threshold set by evaluation, e.g. ≥ 30 slides and ≥ 3 per variant).
+- A **shared ranking model across all templates** learns general preferences from *relative* features ("items ÷ variant capacity", "words ÷ slot capacity at the slot's font size", "images ÷ image slots"). These features mean the same thing in every template, so the ~20 templates together give enough data. Per-template models, where they exist, are blended with it.
 
 **Where the LLM helps:**
 - Turning unstructured input (a paragraph, a document section) into structured content (`title`, `points[]`, `figures[]`) whose profile the model can rank.
@@ -217,7 +223,8 @@ More decks → wider, better-calibrated envelopes and more variants, which is th
 | Image styling (crop, mask, border, shadow, effects) | Kept | Kept |
 | Chart data | Kept | **Deleted**; chart type and series count kept |
 | Layout geometry, slot roles, variants | Kept | Kept |
-| Font sizes, type hierarchy, spacing | Kept | Kept |
+| Relative type hierarchy, spacing | Kept | Kept |
+| Font sizes | Become tokens | **Noted as suggestions** |
 | Content profiles and slot statistics | Kept | Kept (bucketed, no text) |
 | Theme colours | Become tokens | **Noted as suggestions** |
 | Font families | Become tokens | **Noted as suggestions** |
@@ -226,20 +233,20 @@ More decks → wider, better-calibrated envelopes and more variants, which is th
 | Author, company, file properties | Kept | **Deleted** |
 
 ### 9.2 Enforcement
-- Reference-only files go to `quarantine/` with a MinIO lifecycle rule (24 h hard expiry) as a backstop.
-- Workers process them on tmpfs; the feature output goes through an **allow-list serializer** — only whitelisted, content-free fields can be written. A test fails if a field outside the list appears.
+- Reference-only files are written only to `quarantine/` on **tmpfs** (RAM), never to persistent disk. A sweep job deletes anything older than 1 hour there as a backstop, and a restart clears it entirely.
+- Workers process them there; the feature output goes through an **allow-list serializer** — only whitelisted, content-free fields can be written. A test fails if a field outside the list appears.
 - The local LLM receives only content-free descriptions for these decks, and the LLM server runs with request logging disabled.
-- After the merge commits: delete the quarantined object and temp files, write a **purge record** (source id, timestamp, HMAC, list of fields kept). Visible per source in the UI and in the audit log.
+- After the merge commits: delete the quarantined object and temp files, write a **purge record** (source id, timestamp, HMAC, list of fields kept). Visible per source in the UI and in the activity log.
 - On repeated failure: purge anyway, mark `failed_purged`.
 - `retained → reference_only` is allowed (runs the purge on the stored file and strips content features). The reverse needs a new upload.
 
 ### 9.3 Colour and font suggestions
-- Colours and font families observed in reference-only decks are compared with the template's tokens.
+- Colours, font families and font sizes observed in reference-only decks are compared with the template's tokens.
   - Matches an existing token → recorded as extra evidence, no action needed.
-  - New → a **suggestion** with: swatch or font sample, where it was used (role: background, accent, title text…), how often, and which reference deck it came from.
-- Editors see suggestions in the version review and choose: **add as token**, **add to an alternate palette**, **map to existing token** (so layouts that used it point to that token), or **dismiss**.
+  - New → a **suggestion** with: swatch, font sample or size comparison, where it was used (role: background, accent, title text, body level 1…), how often, and which reference deck it came from.
+- The team sees suggestions in the version review and chooses: **add as token**, **add to an alternate palette** (colours) or **alternate type scale** (sizes), **map to existing token** (so layouts that used it point to that token), or **dismiss**. A size suggestion can also **update the existing step**, e.g. widen title from 40–44 pt to 40–54 pt.
 - Until approved, structure learned from reference decks renders with the template's existing tokens (using the closest token by role).
-- Decisions are recorded in the audit log, and dismissed suggestions are remembered so the same colour isn't raised again.
+- Decisions are recorded in the activity log, and dismissed suggestions are remembered so the same colour isn't raised again.
 
 ---
 
@@ -278,7 +285,9 @@ More decks → wider, better-calibrated envelopes and more variants, which is th
   },
   "suggestions": [
     { "id": "sug_9", "kind": "color", "value": "#2E8B57", "roles": ["accent"], "count": 23,
-      "source": "reference deck #4", "status": "pending" }
+      "source": "reference deck #4", "status": "pending" },
+    { "id": "sug_10", "kind": "fontSize", "step": "title", "valuePt": 54, "current": [40, 44],
+      "count": 9, "source": "reference deck #4", "status": "pending" }
   ],
   "layouts": [{
     "id": "comparison", "purpose": "comparison",
@@ -299,7 +308,8 @@ More decks → wider, better-calibrated envelopes and more variants, which is th
       ]
     }]
   }],
-  "fitModel": { "kind": "gbdt", "uri": "models/tmpl_123/v3.bin", "features": ["items", "wordsPerItem", "images", "maxDepth"] }
+  "fitModel": { "perTemplate": null, "shared": "models/shared/2026-12-14.bin",
+               "features": ["itemsPerCapacity", "wordsPerSlotCapacity", "imagesPerImageSlot", "maxDepth"] }
 }
 ```
 
@@ -331,7 +341,7 @@ All exporters take `(IR, layout/variant?, content?)`. With no content they produ
 - `tokens.json` (W3C Design Tokens format) and `tokens.css`, so the brand can be reused elsewhere.
 
 ### 12.4 Fonts
-- Retained decks: map to fonts uploaded to the workspace font library (teams upload their licensed brand fonts once).
+- Retained decks: map to fonts uploaded to the shared font library (teams upload their licensed brand fonts once).
 - Otherwise metric-compatible fallbacks (Calibri → Carlito, Cambria → Caladea, Arial → Liberation Sans) with a warning in the export report.
 
 ---
@@ -339,21 +349,20 @@ All exporters take `(IR, layout/variant?, content?)`. With no content they produ
 ## 13. Data model (Postgres)
 
 ```
-workspaces(id, name, policy JSONB)
-users(id, email, name, sso_subject)
-memberships(workspace_id, user_id, role)
-templates(id, workspace_id, name, locked, created_by, created_at)
+settings(key, value JSONB)
+templates(id, name, created_by_name, created_at)
 template_versions(id, template_id, version, status[proposed|published|rejected],
-                  ir JSONB, fit_model_uri, parent_version_id, created_by, approved_by, created_at)
-sources(id, template_id, filename, retention, status, file_hash, storage_uri NULL,
-        slide_count, added_in_version, uploaded_by, purged_at NULL)
+                  ir JSONB, fit_model_uri, parent_version_id, created_by_name, approved_by_name, created_at)
+sources(id, template_id, filename, retention, status, file_hash, storage_path NULL,
+        slide_count, added_in_version, uploaded_by_name, purged_at NULL)
 source_features(id, source_id, payload JSONB)          -- allow-listed for reference_only
 slides(id, source_id, index, variant_id, signature JSONB, profile JSONB, text JSONB NULL)
-fit_examples(id, template_id, profile JSONB, variant_id, origin[source|override], created_by)
-suggestions(id, template_id, kind, value, roles, count, source_id, status, decided_by, decided_at)
-fonts(id, workspace_id, family, files JSONB)
+fit_examples(id, template_id, profile JSONB, variant_id, origin[source|override], created_by_name)
+suggestions(id, template_id, kind[color|fontFamily|fontSize], value JSONB, roles, count,
+            source_id, status, decided_by_name, decided_at)
+fonts(id, family, files JSONB)
 purge_log(id, source_id, purged_at, fields_kept JSONB)
-audit_log(id, workspace_id, actor_id, action, target, at, details JSONB)
+activity_log(id, actor_name, action, target, at, details JSONB)
 jobs(id, kind, status, progress, error, created_at)
 ```
 
@@ -379,7 +388,8 @@ POST   /templates/{id}/versions/{v}/export     { target: html|svg|tokens, varian
 POST   /templates/{id}/versions/{v}/render     { variant?, content } → single HTML/SVG preview
 POST   /fit-feedback                           { renderId, chosenVariant }
 GET    /jobs/{id}
-GET    /workspaces/{id}/audit
+GET    /activity
+GET/PUT /settings
 ```
 
 CLI wraps the same calls: `pptt create a.pptx b.pptx --reference-only b.pptx`, `pptt add <template> c.pptx`, `pptt export <template> --target html`.
@@ -390,16 +400,16 @@ CLI wraps the same calls: `pptt create a.pptx b.pptx --reference-only b.pptx`, `
 
 | # | Milestone | Scope | Done when |
 |---|---|---|---|
-| **M0** | Foundations | Repo, IR JSON Schema, docker compose (Postgres, Redis, MinIO, LibreOffice, local LLM), test corpus of ~30 varied decks, CI. | `docker compose up` runs everything offline; corpus renders to PNG in CI. |
+| **M0** | Foundations | Repo, IR JSON Schema, docker compose (app, worker, Postgres, LibreOffice, vLLM), test corpus of ~30 varied decks, CI. | `docker compose up` runs everything offline; corpus renders to PNG in CI. |
 | **M1** | Single-deck parse → IR | Inheritance resolution, geometry, placeholder layouts, **typography capture**, **image styling capture**, tokens. | IR validates for all corpus decks; font sizes match PowerPoint's effective sizes on a hand-checked sample. |
 | **M2** | Static HTML exporter | Layouts, type scale, text fitting with real metrics, image styles, fonts, gallery + print CSS. | SSIM ≥ 0.90 vs LibreOffice render on empty layouts; image-style test deck matches visually. |
 | **M3** | Batch + clustering | Multi-file upload, layout/variant clustering, slot statistics, content profiles. | 5 decks from one brand → one template, no duplicate variants (manual review). |
-| **M4** | Retention model | Reference-only path, allow-list serializer, quarantine, purge log, suggestions for colours/fonts. | Canary leak test passes; every reference deck has a purge record; colours appear only as suggestions. |
-| **M5** | Team features | Auth + SSO, roles, proposed/published versions, approval flow, audit log, font library. | Two-user flow: editor uploads, another approves; audit trail complete. |
-| **M6** | Content-fit learning | Envelopes, per-template ranking model, fit scoring, LLM structuring of raw text, override feedback. | On held-out slides from retained decks, the chosen variant matches the original's variant (or is rated as good by reviewers) in ≥ 80% of cases; no overflow in ≥ 95%. |
+| **M4** | Retention model | Reference-only path on tmpfs, allow-list serializer, purge log, suggestions for colours, fonts and font sizes. | Canary leak test passes; every reference deck has a purge record; their colours, fonts and sizes appear only as suggestions. |
+| **M5** | Team UI | Name tag, proposed/published versions, review and suggestion decisions, activity log, settings, font library. | One person uploads, another reviews and approves from their own browser; activity log shows both. |
+| **M6** | Content-fit learning | Envelopes, fit scoring, shared + per-template ranking, LLM structuring of raw text, override feedback. | On held-out slides from retained decks, the chosen variant matches the original's (or is rated good by reviewers) in ≥ 80% of cases, including templates built from a single deck; no overflow in ≥ 95%. |
 | **M7** | Supplementing | Add sources to existing templates, review diff (variants, model changes, suggestions). | Adding a deck yields a reviewable diff; earlier versions export unchanged. |
 | **M8** | SVG exporter | Shared layout engine, `<defs>` for image styles, font embedding/outlining. | Same SSIM bar as HTML; HTML and SVG of the same slide differ by < 2% of pixels. |
-| **M9** | Hardening | Quotas, sandboxing review, observability, backups, Helm chart. | Security review done; load test of a 50-deck batch on reference hardware. |
+| **M9** | Hardening | Sandboxing review, backups and restore drill, basic monitoring. | A 5-deck batch analyses in under 5 minutes on the target host; restore from backup works. |
 
 ---
 
@@ -409,27 +419,27 @@ CLI wraps the same calls: `pptt create a.pptx b.pptx --reference-only b.pptx`, `
 - **Typography tests:** a deck covering every inheritance path and autofit mode; assert effective sizes.
 - **Image-style tests:** a deck with one image per effect in section 7; per-effect screenshot comparison and an "unsupported" report check.
 - **Golden IR snapshots** for the corpus.
-- **Privacy leak tests:** canary strings in reference-only decks (text, notes, alt text, chart data, doc properties, EXIF, master images); assert none appear in DB dumps, MinIO, logs, LLM requests or exports; assert reference-deck colours appear only in `suggestions`.
+- **Privacy leak tests:** canary strings in reference-only decks (text, notes, alt text, chart data, doc properties, EXIF, master images); assert none appear in DB dumps, the data volume, logs, LLM requests or exports; assert reference-deck colours, font families and font sizes appear only in `suggestions`; assert nothing from them is ever written outside tmpfs.
 - **Fit-model tests:** held-out evaluation per template; determinism (same input → same variant).
-- **Permission tests:** each role against each endpoint.
+- **Network tests:** worker and LLM containers cannot reach the internet; the app is not bound to a public interface by default.
 
 ---
 
-## 17. Risks and remaining questions
+## 17. Risks and decisions
 
 **Risks**
 - *Text rendering differences* between PowerPoint and browsers. Mitigation: own wrapping with real metrics; overflow warnings.
-- *Font licensing:* teams must upload fonts they are licensed to use on the web; fallbacks otherwise.
-- *Small templates:* with few slides the ranking model has little to learn from. Mitigation: envelope-only matching until enough examples; overrides add examples.
-- *Local LLM quality and hardware:* smaller models label less reliably. Mitigation: rules first, LLM only for the rest, labels editable; model is swappable.
+- *Font licensing:* the team must upload fonts it is licensed to use on the web; fallbacks otherwise.
+- *Small templates* (1–5 decks): little per-template data. Mitigation: envelopes and fit scoring work from one example; a shared model learns across all templates; overrides add examples.
+- *No login:* anyone who can reach the site can delete or change templates. Mitigation: internal-only binding, confirmations, activity log, versioning (nothing published is overwritten), nightly backups.
 - *Exotic image effects* (artistic filters, 3D bevels) have no exact CSS/SVG equivalent. Mitigation: closest approximation plus an explicit report.
 
-**Remaining questions**
-1. Target hardware for the LLM: is a GPU available, or should the baseline be CPU-only (smaller model, slower labelling)?
-2. Which SSO provider does the team use, if any?
-3. Should font *sizes* from reference-only decks also be suggestions, or applied directly as structure? (Plan applies them directly.)
-4. Expected scale: rough number of users, templates and decks per template?
-5. Is Google Slides / Keynote import in scope later?
+**Decisions recorded**
+- LLM: GPU host, capable open-weight model via vLLM; no small-model fallback planned.
+- Access: no SSO or accounts; internal hosting; name tag for attribution only.
+- Reference-only font sizes: suggestions, like colours and font families.
+- Scale: ~5 users, ~20 templates, 1–5 decks per template.
+- Input: PowerPoint only.
 
 ---
 
@@ -439,7 +449,7 @@ CLI wraps the same calls: `pptt create a.pptx b.pptx --reference-only b.pptx`, `
 ppt-templater/
 ├─ schema/                  template-ir.schema.json
 ├─ backend/
-│  ├─ app/api/              FastAPI routes, auth, roles
+│  ├─ app/api/              FastAPI routes
 │  ├─ app/ingest/           validation, conversion, quarantine
 │  ├─ app/analysis/         inheritance, typography, image styles, geometry, clustering, labelling
 │  ├─ app/fit/              content profiles, envelopes, ranking model, fit scoring
@@ -451,5 +461,5 @@ ppt-templater/
 ├─ web/                     team UI
 ├─ cli/                     pptt CLI
 ├─ corpus/                  test decks (license-cleared)
-└─ infra/                   docker-compose, Helm chart (later)
+└─ infra/                   docker-compose, backup scripts
 ```
