@@ -102,14 +102,41 @@ def cmd_extract(args) -> int:
         print(f"Cannot extract: {e}", file=sys.stderr)
         return EXIT_FAIL
     if out.status == "pending":
-        print(f"Waiting for the LLM to label {len(out.pending_layouts)} layout(s): {', '.join(out.pending_layouts)}.")
+        print(f"Waiting for the LLM on {len(out.pending_layouts)} layout(s) or variant(s): {', '.join(out.pending_layouts)}.")
         print("Nothing was written. Answer the tasks listed by `pptt llm pending`, then run this command again.")
         return EXIT_PENDING
     rel = out.folder.relative_to(cfg.root)
-    print(f"Created {rel}/ from a {out.slides}-slide deck: {out.layouts} layouts, {out.variants} variants.")
+    if len(out.decks) == 1:
+        print(f"Created {rel}/ from a {out.slides}-slide deck: {out.layouts} layouts, {out.variants} variants.")
+    else:
+        print(f"Created {rel}/ from {len(out.decks)} decks ({out.slides} slides): "
+              f"{out.layouts} layouts, {out.variants} variants.")
+    for d in out.duplicates:
+        print(f"Skipped a duplicate: {d}.")
+    for w in out.warnings:
+        print(f"Note: {w}")
     if out.stripped:
-        print(f"Removed from the stored copy: {', '.join(out.stripped)}.")
+        print(f"Removed from the stored copies: {', '.join(out.stripped)}.")
     print("Review the folder, then commit it on a template/ branch (the pre-commit guard checks it).")
+    return EXIT_OK
+
+
+def cmd_summary(args) -> int:
+    from pptt.extract.writer import AssembleError
+    from pptt.summary import summary
+    root = repo.find_root()
+    if not (repo.templates_dir(root) / args.slug / "template.json").exists():
+        print(f"No template templates/{args.slug}/.", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        text = summary(root, args.slug)
+    except AssembleError as e:
+        print(f"templates/{args.slug} is not a valid template: {e}", file=sys.stderr)
+        return EXIT_FAIL
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        print(text, end="")
     return EXIT_OK
 
 
@@ -308,7 +335,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("extract", help="turn a retained deck from the inbox into a new template")
     s.add_argument("--new", required=True, metavar="NAME", help="name of the new template")
-    s.add_argument("--deck", help="file name in the inbox (needed when several decks are waiting)")
+    s.add_argument("--deck", action="append", metavar="FILE",
+                   help="a waiting deck's file name; repeat for several (default: every retained deck waiting)")
     s.set_defaults(func=cmd_extract)
 
     s = sub.add_parser("check", help="validate, render and compare templates with their sources")
@@ -316,6 +344,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--update-previews", action="store_true", help="write the current renders to previews/")
     s.add_argument("--no-fidelity", action="store_true", help="skip the comparison with LibreOffice renders")
     s.set_defaults(func=cmd_check)
+
+    s = sub.add_parser("summary", help="Markdown summary of a template, for its pull request")
+    s.add_argument("slug")
+    s.add_argument("--out", help="write to this file instead of standard output")
+    s.set_defaults(func=cmd_summary)
 
     s = sub.add_parser("site", help="the GitHub Pages site")
     ssub = s.add_subparsers(dest="site_cmd", required=True)

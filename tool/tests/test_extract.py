@@ -273,12 +273,13 @@ def test_extract_refuses_existing_and_reference(tmp_repo, corpus, capsys):
     assert (tmp_repo / "inbox" / "reference" / "typography.pptx").exists()
 
 
-def test_extract_needs_a_choice_between_decks(tmp_repo, corpus, capsys):
+def test_extract_chooses_decks(tmp_repo, corpus, capsys):
     _waiting(tmp_repo, "basic.pptx", corpus)
     _waiting(tmp_repo, "typography.pptx", corpus)
-    assert cli.main(["--llm-provider", "none", "extract", "--new", "X"]) == 1
-    assert "--deck" in capsys.readouterr().err
     assert cli.main(["--llm-provider", "none", "extract", "--new", "X", "--deck", "typography.pptx"]) == 0
+    assert (tmp_repo / "inbox" / "retain" / "basic.pptx").exists()          # not chosen: still waiting
+    assert not (tmp_repo / "inbox" / "retain" / "typography.pptx").exists()
+    assert cli.main(["--llm-provider", "none", "extract", "--new", "Y", "--deck", "nope.pptx"]) == 1
 
 
 def test_extract_host_llm_pending_then_answered(tmp_repo, corpus, capsys):
@@ -290,16 +291,24 @@ def test_extract_host_llm_pending_then_answered(tmp_repo, corpus, capsys):
     capsys.readouterr()
     assert cli.main(["llm", "pending", "--json"]) == 0
     pending = json.loads(capsys.readouterr().out)
-    assert len(pending) == 1 and pending[0]["task"] == "label_purpose"
-    payload = json.dumps(pending[0])
-    for word in ("Step 1", "Quarterly review"):  # content never reaches the LLM task
+    tasks = sorted(t["task"] for t in pending)
+    # one layout to label; variants of layouts with several get names
+    assert tasks.count("label_purpose") == 1 and set(tasks) == {"label_purpose", "name_layout"}
+    payload = json.dumps(pending)
+    for word in ("Step 1", "Quarterly review"):  # content never reaches the LLM tasks
         assert word not in payload
-    answer = json.dumps({"purpose": "process", "confidence": 0.8, "reason": "four boxes in a row"})
-    assert cli.main(["llm", "answer", pending[0]["id"], answer]) == 0
+    for n, t in enumerate(pending):
+        if t["task"] == "label_purpose":
+            answer = {"purpose": "process", "confidence": 0.8, "reason": "four boxes in a row"}
+        else:
+            answer = {"name": f"Named by LLM {n}", "id": f"llm-{n}"}
+        assert cli.main(["llm", "answer", t["id"], json.dumps(answer)]) == 0
     assert cli.main(["extract", "--new", "Basic"]) == 0
     ir = assemble_folder(tmp_repo / "templates" / "basic")
     blank = next(l for l in ir["layouts"] if l["id"] == "blank")
     assert blank["purpose"] == "process" and blank["labelledBy"]["method"] == "llm"
+    named = [v for l in ir["layouts"] for v in l["variants"] if v["name"].startswith("Named by LLM")]
+    assert named and all(v["id"].startswith(l["id"]) for l in ir["layouts"] for v in l["variants"] if v in named)
     sources = json.loads((tmp_repo / "templates" / "basic" / "sources.json").read_text())
     assert sources["sources"][0]["llm"]["provider"] == "host"
 

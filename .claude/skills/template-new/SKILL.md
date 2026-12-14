@@ -15,15 +15,25 @@ Create a new template from decks in the inbox.
    `pptt inbox add <path> --retain` or `pptt inbox add <path> --reference`.
 3. For decks listed as `undecided`, ask the user, one by one: *retain* (kept in `sources/`, public)
    or *reference only* (structure learned, then deleted; colours, fonts and sizes become suggestions).
-4. `pptt extract --new <name>`, adding `--deck <file name>` when several decks are waiting.
-   *Today (M1) this takes one retained deck; several decks per template arrive in M4 and
-   reference-only decks in M5. Tell the user if they ask for either.* Exit code 3 means a layout
-   still needs a purpose label: answer the pending tasks (see below) and run the same command again.
-5. Summarise what `pptt` created (layouts, variants, type scale, image styles from
-   `templates/<slug>/template.json`); confirm purpose labels and names with the user.
-6. `pptt check <slug>`; show the user screenshots of the rendered layouts next to the originals
-   (retained decks only).
-7. Branch, commit, push, and open a pull request whose description comes from `pptt diff`.
+4. Create the branch first: `git checkout -b template/<slug>/initial` (slug = the name in lowercase
+   with hyphens; `pptt` prints it).
+5. `pptt extract --new <name>`. With no `--deck`, every retained deck waiting is used and they make
+   **one** template: layouts that match across decks are merged, and slides with the same structure
+   become one variant, so decks from the same brand do not produce duplicates. To use only some,
+   repeat `--deck <file name>`. Decks with a different slide size are refused (make separate
+   templates); a deck identical to another is skipped. *Reference-only decks arrive in M5; tell the
+   user if they ask for one.* Exit code 3 means the LLM still has to label a layout or name a
+   variant: answer the pending tasks (see below) and run the same command again.
+6. Summarise what `pptt` created: `pptt summary <slug>` lists sources, layouts, variants (with how
+   many slides each covers), tokens and type scale. Confirm purpose labels and variant names with
+   the user; use `/template-curate` for changes.
+7. `pptt check <slug>`. Show the user the side-by-side images in `out/check/<slug>/fidelity/` for
+   the lowest-scoring layouts and slides (retained decks only), and explain any warning plainly.
+   Then `pptt check <slug> --update-previews` to add the preview snapshots.
+8. Commit `templates/<slug>/` and `sources/<slug>/` (write the message to a file and use
+   `git commit -F`), push the branch, and open a pull request:
+   `pptt summary <slug> --out <scratch file>` gives its description. Tell the user that merging it
+   publishes the template on the site within minutes.
 
 ## Rules that always apply
 

@@ -5,7 +5,7 @@ description: Rename, merge, split or adjust layouts and slots of a template. Use
 
 # /template-curate <slug>
 
-Apply the user's edits through `pptt` *(M4 onwards)*: rename layouts or variants, merge or split
+Apply the user's edits through `pptt` *(curation commands arrive in a later milestone)*: rename layouts or variants, merge or split
 clusters, change slot roles, constraints or type sizes, hide variants from export. After each edit
 run `pptt check <slug>` and explain the effect. Commit to a branch and open a PR.
 

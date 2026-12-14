@@ -158,7 +158,7 @@ def _fidelity(root: Path, folder: Path, ir: dict, res: Result, out: Path, browse
 
 def _fidelity_one(deck_path: Path, src: dict, ir: dict, res: Result, out: Path, browser) -> None:
     from pptx import Presentation
-    from pptt.extract.build import build_ir
+    from pptt.extract.build import build_ir, match_variant
     from pptt.extract.deck import open_deck
     from pptt.render.content import from_slide
     from pptt.render.html import render_variant_page
@@ -209,13 +209,15 @@ def _fidelity_one(deck_path: Path, src: dict, ir: dict, res: Result, out: Path, 
                                   f"< {EMPTY_LAYOUT_MIN}); see {out.name}/compare-empty-{lid}.png")
 
         # Filled slides.
-        variants = {(l["id"], v["id"]): v for l in ir["layouts"] for v in l["variants"]}
+        # Slides map to template variants by structure: merging decks or curating may rename variants.
+        own_variants = {(l["id"], v["id"]): v for l in own["layouts"] for v in l["variants"]}
         lo = deck_to_pngs(deck.path, out / "lo", width)
         visible = [s for s in sorted(extras.get("slides", []), key=lambda s: s[0]) if not s[3]]
         for k, (idx, lid, vid, _hidden, shapes) in enumerate(visible):
             if k >= len(lo):
                 break
-            v = variants.get((lid, vid))
+            ownv = own_variants.get((lid, vid))
+            v = match_variant(ir, lid, ownv) if ownv else None
             if v is None:
                 res.notes.append(f"{src['filename']} slide {idx + 1}: its variant {lid}/{vid} is no longer in the template.")
                 continue
@@ -226,7 +228,8 @@ def _fidelity_one(deck_path: Path, src: dict, ir: dict, res: Result, out: Path, 
             score = ssim(lo[k], png)
             side_by_side(lo[k], png, out / f"compare-slide-{idx + 1}.png")
             roles = {e.get("role") for e in v["elements"] if e["kind"] == "slot"}
-            entry = {"source": src["id"], "slide": idx + 1, "variant": f"{lid}/{vid}", "ssim": round(score, 4)}
+            tl = next(l["id"] for l in ir["layouts"] if any(x is v for x in l["variants"]))
+            entry = {"source": src["id"], "slide": idx + 1, "variant": f"{tl}/{v['id']}", "ssim": round(score, 4)}
             if roles & {"chart", "table", "embedded", "media"}:
                 entry["note"] = "contains a chart/table/embedded object, drawn as a placeholder"
             res.slides.append(entry)

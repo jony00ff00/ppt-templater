@@ -1,4 +1,9 @@
-"""Turning one deck's resolved shapes into the template IR (layouts → variants → elements, plus tokens)."""
+"""Turning decks' resolved shapes into the template IR (layouts → variants → elements, plus tokens).
+
+Several decks of one template are read with a shared registry; layouts that match across decks
+(same name and structure) are merged, and slides group into variants by structure, with a small
+tolerance on positions so that a shape nudged by a fraction of a millimetre is not a new variant.
+"""
 
 from __future__ import annotations
 
@@ -25,7 +30,8 @@ OPTIONAL_ROLES = {"date", "footer", "slide_number"}
 TEXT_ROLES = {"title", "subtitle", "body", "quote", "caption", "number", "footer", "date", "slide_number", "other"}
 TYPE_GROUP = {"date": "footer", "slide_number": "footer"}
 SERIF_HINTS = ("serif", "times", "georgia", "garamond", "cambria", "palatino", "book", "baskerville")
-BOX_ROUND = 2  # decimal places when comparing boxes for variant identity
+BOX_ROUND = 3  # decimal places kept in element keys
+BOX_TOL = 0.01  # boxes within 1% of the slide on every edge count as the same position
 
 
 # ---------------------------------------------------------------- small helpers
@@ -221,6 +227,19 @@ def _box_key(box: list[float]) -> tuple:
     return tuple(round(v, BOX_ROUND) for v in box)
 
 
+def _is_box(t: Any) -> bool:
+    return isinstance(t, tuple) and len(t) == 4 and all(isinstance(v, (int, float)) for v in t)
+
+
+def keys_match(a: Any, b: Any, tol: float = BOX_TOL) -> bool:
+    """Element keys (and tuples of them) equal, except that boxes may differ by up to `tol`."""
+    if _is_box(a) and _is_box(b):
+        return all(abs(x - y) <= tol + 1e-9 for x, y in zip(a, b))
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(keys_match(x, y, tol) for x, y in zip(a, b))
+    return a == b
+
+
 def decoration(info: ShapeInfo, deck: Deck, reg: Registry) -> Element | None:
     """A master/layout shape, or a slide shape that is design rather than content."""
     box = deck.canvas.box(*info.box_emu)
@@ -383,6 +402,7 @@ class SlideRecord:
     hidden: bool
     background: Any
     elements: list[Element]
+    source: str = "src-1"
 
 
 @dataclass
@@ -394,13 +414,21 @@ class LayoutRecord:
     decorations: list[Element]
     background: Any
     slides: list[SlideRecord] = field(default_factory=list)
+    deck: Any = None
+    source: str = "src-1"
+    also_in: list[str] = field(default_factory=list)   # other sources with the same layout
+
+    def key(self) -> tuple:
+        """Structure for matching layouts across decks: decorations and placeholder roles and boxes."""
+        phs = tuple((PH_ROLE.get(s.ph.type, "other"), _box_key(self.deck.canvas.box(*s.box_emu))) for s in self.phs)
+        return (tuple(d.key for d in self.decorations), phs)
 
 
 def _show_master(el) -> bool:
     return el.get("showMasterSp", "1") not in ("0", "false")
 
 
-def read_deck(deck: Deck, reg: Registry) -> list[LayoutRecord]:
+def read_deck(deck: Deck, reg: Registry, source_id: str = "src-1") -> list[LayoutRecord]:
     prs = deck.prs
     layouts: dict[int, LayoutRecord] = {}
     master_cache: dict[int, tuple] = {}
@@ -422,7 +450,7 @@ def read_deck(deck: Deck, reg: Registry) -> list[LayoutRecord]:
             lbg = background(layout, ltheme, deck, reg, layout.part) or mbg
             layouts[id(layout)] = LayoutRecord(layout, master, layout.name or "Layout",
                                                [s for s in lshapes if s.ph is not None and not s.hidden],
-                                               decos, lbg)
+                                               decos, lbg, deck=deck, source=source_id)
 
     hidden_attr = ("0", "false")
     for n, slide in enumerate(prs.slides):
@@ -437,7 +465,8 @@ def read_deck(deck: Deck, reg: Registry) -> list[LayoutRecord]:
         own = slide_elements(shapes, deck, reg)
         decos = rec.decorations if _show_master(slide._element) else []
         bg = background(slide, theme, deck, reg, slide.part) or rec.background
-        rec.slides.append(SlideRecord(n, layout, slide._element.get("show") in hidden_attr, bg, decos + own))
+        rec.slides.append(SlideRecord(n, layout, slide._element.get("show") in hidden_attr, bg, decos + own,
+                                      source_id))
     return list(layouts.values())
 
 
@@ -451,7 +480,7 @@ def _assign_ids(elements: list[dict]) -> None:
 
 
 def _variant_from(records: list[list[Element]], hidden: list[bool], bgs: list[Any], slide_ids: list[int],
-                  source_id: str) -> tuple[dict, list[dict]]:
+                  sources: list[str]) -> tuple[dict, list[dict]]:
     """Merge slides that share a structure. Returns the variant and its text-slot type uses."""
     base = records[0]
     elements = [json.loads(json.dumps(e.ir)) for e in base]
@@ -482,8 +511,8 @@ def _variant_from(records: list[list[Element]], hidden: list[bool], bgs: list[An
                 e["chart"]["series"] = [min(series), max(series)]
     _assign_ids(elements)
     variant: dict[str, Any] = {"id": "", "elements": elements, "evidence": len(records)}
-    if records and slide_ids:
-        variant["sources"] = [source_id]
+    if records and slide_ids and sources:
+        variant["sources"] = list(dict.fromkeys(sources))
     bg = Counter(json.dumps(b, sort_keys=True) for b in bgs).most_common(1)[0][0] if bgs else "null"
     if json.loads(bg) is not None:
         variant["background"] = {"fill": json.loads(bg)}
@@ -492,39 +521,72 @@ def _variant_from(records: list[list[Element]], hidden: list[bool], bgs: list[An
     return variant, uses
 
 
-def build_layouts(records: list[LayoutRecord], deck: Deck, reg: Registry, source_id: str) -> tuple[list[dict], list[dict]]:
+def merge_records(per_deck: list[list[LayoutRecord]]) -> list[LayoutRecord]:
+    """Cluster layouts across decks: same name (ignoring case) and the same structure."""
+    merged: list[LayoutRecord] = []
+    for records in per_deck:
+        for rec in records:
+            name = rec.name.strip().lower()
+            hit = next((m for m in merged if m.name.strip().lower() == name and keys_match(m.key(), rec.key())), None)
+            if hit is None:
+                merged.append(rec)
+            else:
+                hit.slides.extend(rec.slides)
+                if rec.source != hit.source and rec.source not in hit.also_in:
+                    hit.also_in.append(rec.source)
+    return merged
+
+
+def group_slides(slides: list[SlideRecord]) -> list[list[SlideRecord]]:
+    """Slides with the same structure (positions within BOX_TOL) form one variant."""
+    groups: list[tuple[tuple, list[SlideRecord]]] = []
+    for srec in slides:
+        key = tuple(e.key for e in srec.elements)
+        for gkey, members in groups:
+            if keys_match(gkey, key):
+                members.append(srec)
+                break
+        else:
+            groups.append((key, [srec]))
+    return [members for _, members in groups]
+
+
+def build_layouts(records: list[LayoutRecord], deck: Deck, reg: Registry, source_id: str = "src-1"
+                  ) -> tuple[list[dict], list[dict]]:
     layouts: list[dict] = []
     uses: list[dict] = []
     taken_layout_ids: set[str] = set()
+    names = Counter(rec.name.strip().lower() for rec in records)
+    seen_names: Counter = Counter()
     for rec in records:
-        lid = unique(slugify(rec.name, "layout"), taken_layout_ids)
-        groups: dict[tuple, list[SlideRecord]] = defaultdict(list)
-        for s in rec.slides:
-            groups[tuple(e.key for e in s.elements)].append(s)
+        rdeck = rec.deck or deck
+        seen_names[rec.name.strip().lower()] += 1
+        name = rec.name if names[rec.name.strip().lower()] == 1 or seen_names[rec.name.strip().lower()] == 1 \
+            else f"{rec.name} ({seen_names[rec.name.strip().lower()]})"
+        lid = unique(slugify(name, "layout"), taken_layout_ids)
         variants: list[dict] = []
-        ordered = sorted(groups.values(), key=lambda g: (-len(g), g[0].index))
+        ordered = sorted(group_slides(rec.slides), key=lambda g: -len(g))   # stable: first seen first
         for slides in ordered:
             v, u = _variant_from([s.elements for s in slides], [s.hidden for s in slides],
-                                 [s.background for s in slides], [s.index for s in slides], source_id)
+                                 [s.background for s in slides], [s.index for s in slides],
+                                 [s.source for s in slides])
             v["_slides"] = slides
             variants.append(v)
             uses.extend(u)
         if not variants:
-            elements = rec.decorations + layout_elements(rec.phs, deck, reg)
-            v, u = _variant_from([elements], [], [rec.background], [], source_id)
+            elements = rec.decorations + layout_elements(rec.phs, rdeck, reg)
+            v, u = _variant_from([elements], [], [rec.background], [], [])
             v["evidence"] = 0
             variants.append(v)
             uses.extend(u)
         vids: set[str] = set()
         for n, v in enumerate(variants, start=1):
             v["id"] = unique(lid if n == 1 else f"{lid}-v{n}", vids)
-            count = v["evidence"]
-            v["name"] = f"{rec.name}" + ("" if n == 1 else f", variant {n}") + (
-                f" ({count} slide{'s' if count != 1 else ''})" if count else " (unused layout)")
-        base, u = _variant_from([rec.decorations], [], [rec.background], [], source_id)
+            v["name"] = f"{name}" + ("" if n == 1 else f", variant {n}") + ("" if v["evidence"] else " (unused layout)")
+        base, u = _variant_from([rec.decorations], [], [rec.background], [], [])
         base["id"] = f"{lid}-base"
         uses.extend(u)
-        layouts.append({"id": lid, "name": rec.name, "variants": variants, "_record": rec, "_base": base})
+        layouts.append({"id": lid, "name": name, "variants": variants, "_record": rec, "_base": base})
     return layouts, uses
 
 
@@ -675,21 +737,106 @@ def label_layouts(layouts: list[dict], deck: Deck, ask_llm: Labeller) -> list[st
     return waiting
 
 
+# ---------------------------------------------------------------- variant names
+
+ROLE_WORDS = {"body": ("text block", "text blocks"), "image": ("image", "images"), "number": ("figure", "figures"),
+              "chart": ("chart", "charts"), "table": ("table", "tables"), "caption": ("caption", "captions"),
+              "quote": ("quote", "quotes"), "subtitle": ("subtitle", "subtitles"), "embedded": ("diagram", "diagrams"),
+              "media": ("video", "videos"), "other": ("text", "texts")}
+
+
+def describe_variant(variant: dict) -> str:
+    """A content-free description of a variant's structure, e.g. '2 text blocks, image'."""
+    roles = Counter(e["role"] for e in variant["elements"]
+                    if e["kind"] == "slot" and not e.get("optional") and e["role"] != "title")
+    parts = []
+    for role in ("subtitle", "number", "body", "caption", "quote", "image", "chart", "table", "embedded", "media", "other"):
+        n = roles.get(role, 0)
+        if n:
+            one, many = ROLE_WORDS[role]
+            parts.append(one if n == 1 else f"{n} {many}")
+    if not parts:
+        return "title only" if any(e["kind"] == "slot" and e["role"] == "title" for e in variant["elements"]) else "no text"
+    return ", ".join(parts)
+
+
+Namer = Callable[[dict], "tuple[str, str] | None"]   # None: pending; ("", ""): use the rules
+
+
+def name_variants(layouts: list[dict], deck: Deck, ask_llm: Namer | None = None) -> list[str]:
+    """Name the variants of layouts that have more than one. Returns variant ids waiting for an LLM answer."""
+    waiting: list[str] = []
+    for layout in layouts:
+        variants = layout["variants"]
+        if len(variants) < 2:
+            continue
+        taken: set[str] = set()
+        names: set[str] = set()
+        for n, v in enumerate(variants, start=1):
+            answer = ask_llm(llm_payload(v, deck.canvas.aspect)) if ask_llm else ("", "")
+            if answer is None:                       # asked; the answer comes later (host provider)
+                waiting.append(v["id"])
+            answer = answer if answer and answer[0] and answer[1] else None   # ("", "") = use the rules
+            if answer:
+                vname, vid = answer
+                vid = slugify(vid, "variant")[:40]
+                if not vid.startswith(layout["id"]):
+                    vid = f"{layout['id']}-{vid}"
+            else:
+                desc = describe_variant(v)
+                vname = f"{layout['name']}: {desc}"
+                vid = layout["id"] if n == 1 else f"{layout['id']}-{slugify(desc, 'variant')}"
+            if vname in names:
+                vname = f"{vname} ({n})"
+            names.add(vname)
+            v["id"] = unique(vid if n > 1 or answer else layout["id"], taken)
+            v["name"] = vname
+    return waiting
+
+
 # ---------------------------------------------------------------- the whole IR
 
+class DeckMismatch(ValueError):
+    pass
+
+
 def build_ir(deck: Deck, template_id: str, name: str, source_id: str, ask_llm: Labeller,
-             extras: dict | None = None) -> tuple[dict, dict, list[str]]:
-    """Returns (ir, assets {id: (blob, uri)}, layout ids waiting for the LLM).
+             extras: dict | None = None, namer: Namer | None = None) -> tuple[dict, dict, list[str]]:
+    """One deck. See build_ir_many."""
+    return build_ir_many([(deck, source_id)], template_id, name, ask_llm, extras, namer)
+
+
+def build_ir_many(decks: list[tuple[Deck, str]], template_id: str, name: str, ask_llm: Labeller,
+                  extras: dict | None = None, namer: Namer | None = None) -> tuple[dict, dict, list[str]]:
+    """Returns (ir, assets {id: (blob, uri)}, layout/variant ids waiting for the LLM).
+
+    The first deck sets the canvas, colours and theme fonts; the others must have the same aspect ratio.
 
     With `extras` (a dict), also fills in what checks need and the IR does not keep:
     extras["bases"][layout id] = the layout's own background and decorations as a variant;
-    extras["slides"] = [(slide index, layout id, variant id, hidden, {slot id: ShapeInfo})].
+    extras["slides"] = [(slide index, layout id, variant id, hidden, {slot id: ShapeInfo})] (first deck);
+    extras["warnings"] = differences between decks worth telling the user about.
     """
+    first = decks[0][0]
+    warnings: list[str] = []
+    for d, sid in decks[1:]:
+        if d.canvas.aspect != first.canvas.aspect:
+            raise DeckMismatch(f"{d.path.name} is {d.canvas.aspect} but {first.path.name} is {first.canvas.aspect}; "
+                               "decks of one template need the same slide size. Make separate templates.")
+        if d.primary_theme.scheme != first.primary_theme.scheme:
+            warnings.append(f"{d.path.name} uses different theme colours from {first.path.name}; "
+                            f"the template keeps {first.path.name}'s.")
+        if (d.primary_theme.major, d.primary_theme.minor) != (first.primary_theme.major, first.primary_theme.minor):
+            warnings.append(f"{d.path.name} uses different theme fonts from {first.path.name}; "
+                            f"the template keeps {first.path.name}'s.")
     reg = Registry()
-    records = read_deck(deck, reg)
-    layouts, uses = build_layouts(records, deck, reg, source_id)
-    waiting = label_layouts(layouts, deck, ask_llm)
+    per_deck = [read_deck(d, reg, sid) for d, sid in decks]
+    records = merge_records(per_deck)
+    layouts, uses = build_layouts(records, first, reg)
+    waiting = label_layouts(layouts, first, ask_llm)
+    waiting += name_variants(layouts, first, namer)
     types = type_tokens(uses)
+    first_source = decks[0][1]
     for layout in layouts:
         layout.pop("_record", None)
         base = layout.pop("_base")
@@ -698,22 +845,26 @@ def build_ir(deck: Deck, template_id: str, name: str, source_id: str, ask_llm: L
             if extras is None:
                 continue
             for srec in slides:
+                if srec.source != first_source:
+                    continue
                 shapes = {v["elements"][i]["id"]: e.info for i, e in enumerate(srec.elements)
                           if v["elements"][i]["kind"] == "slot" and e.info is not None}
                 extras.setdefault("slides", []).append((srec.index, layout["id"], v["id"], srec.hidden, shapes))
         if extras is not None:
             extras.setdefault("bases", {})[layout["id"]] = base
+    if extras is not None:
+        extras["warnings"] = warnings
     ordered = [{"id": l["id"], "name": l["name"], "purpose": l.get("purpose", "other"),
                 "labelledBy": l.get("labelledBy", {"method": "rules"}), "variants": l["variants"]} for l in layouts]
     ir = {
         "id": template_id,
         "name": name,
         "version": 1,
-        "canvas": {"aspect": deck.canvas.aspect, "baseWidthPx": deck.canvas.base_w, "baseHeightPx": deck.canvas.base_h,
-                   "widthPt": r(deck.canvas.w / 12700, 2)},
+        "canvas": {"aspect": first.canvas.aspect, "baseWidthPx": first.canvas.base_w,
+                   "baseHeightPx": first.canvas.base_h, "widthPt": r(first.canvas.w / 12700, 2)},
         "tokens": {
-            "color": color_tokens(deck),
-            "font": font_tokens(reg, deck),
+            "color": color_tokens(first),
+            "font": font_tokens(reg, first),
             "type": types,
             "imageStyle": reg.image_style_values,
         },
@@ -722,6 +873,19 @@ def build_ir(deck: Deck, template_id: str, name: str, source_id: str, ask_llm: L
     }
     blobs = {a["id"]: (a["blob"], a["uri"]) for a in reg.assets.values()}
     return ir, blobs, waiting
+
+
+def match_variant(ir: dict, layout_id: str, variant: dict) -> dict | None:
+    """The template variant with the same structure as `variant` (from a deck's own IR), preferring its layout."""
+    def sig(v: dict) -> tuple:
+        return tuple((e["kind"], e.get("role"), tuple(e["box"])) for e in v["elements"])
+    want = sig(variant)
+    layouts = sorted(ir["layouts"], key=lambda l: l["id"] != layout_id)
+    for layout in layouts:
+        for v in layout["variants"]:
+            if keys_match(sig(v), want):
+                return v
+    return None
 
 
 def slide_shapes(deck: Deck, index: int) -> list[ShapeInfo]:
